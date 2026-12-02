@@ -1,37 +1,20 @@
 import Stripe from "stripe";
-import { cookies } from "next/headers";
-import { NextResponse } from "next/server";
-import { createServerClient } from "@supabase/ssr";
+import { NextRequest, NextResponse } from "next/server";
+import { getAuthenticatedUser } from "@/lib/ddsServer";
 
-export async function POST(request: Request) {
+export async function POST(request: NextRequest) {
   const { invoiceId } = await request.json();
   if (!invoiceId) {
     return NextResponse.json({ error: "Facture introuvable." }, { status: 400 });
   }
 
-  const cookieStore = await cookies();
-  const supabase = createServerClient(
-    process.env.NEXT_PUBLIC_SUPABASE_URL!,
-    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
-    {
-      cookies: {
-        getAll() {
-          return cookieStore.getAll();
-        },
-        setAll() {},
-      },
-    }
-  );
-
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
+  const { user, client: ddsClient } = await getAuthenticatedUser(request);
 
   if (!user) {
     return NextResponse.json({ error: "Vous devez être connecté." }, { status: 401 });
   }
 
-  const { data: invoice, error } = await supabase
+  const { data: invoice, error } = await ddsClient
     .from("invoices")
     .select("id, invoice_number, description, total_ttc_cents, amount_cents, amount_ht_cents, status")
     .eq("id", invoiceId)

@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
-import { supabase } from "@/lib/supabaseClient";
+import { ddsClient } from "@/lib/ddsClient";
 import { calculateStoragePrice, STORAGE_PRICING } from "@/lib/products";
 
 type RecentDocument = {
@@ -36,7 +36,7 @@ export default function DashboardPage() {
   useEffect(() => {
     async function loadDashboardData() {
       try {
-        const { data: userData } = await supabase.auth.getUser();
+        const { data: userData } = await ddsClient.auth.getUser();
         const managerStatus = userData?.user?.app_metadata?.role === "manager";
 
         if (userData?.user) {
@@ -47,12 +47,12 @@ export default function DashboardPage() {
         // 1. Documents (Total et 5 derniers)
         const [{ count: docCount, data: recentDocs }, { data: quotaData }] =
           await Promise.all([
-            supabase
+            ddsClient
               .from("documents")
               .select("id, name, category, size_bytes, created_at, path", { count: "exact" })
               .order("created_at", { ascending: false })
               .limit(5),
-            supabase
+            ddsClient
               .from("user_quotas")
               .select("used_bytes, quota_limit_bytes")
               .single(),
@@ -68,8 +68,8 @@ export default function DashboardPage() {
 
         // 2. Commandes & Factures
         const [{ count: ordersTotal }, { count: unpaidInvTotal }] = await Promise.all([
-          supabase.from("order_requests").select("id", { count: "exact", head: true }),
-          supabase
+          ddsClient.from("order_requests").select("id", { count: "exact", head: true }),
+          ddsClient
             .from("invoices")
             .select("id", { count: "exact", head: true })
             .neq("status", "paid")
@@ -95,30 +95,11 @@ export default function DashboardPage() {
     Math.round((quotaUsedBytes / (quotaLimitBytes || 1)) * 100)
   );
 
-  // Helper storage path
-  function getStoragePath(path?: string | null) {
-    if (!path) return null;
-    if (!path.startsWith("http://") && !path.startsWith("https://")) return path;
-    try {
-      const url = new URL(path);
-      const publicPath = "/storage/v1/object/public/documents/";
-      const pathIndex = url.pathname.indexOf(publicPath);
-      if (pathIndex === -1) return null;
-      return decodeURIComponent(url.pathname.slice(pathIndex + publicPath.length));
-    } catch {
-      return path;
-    }
-  }
-
-  // Get signed URL for preview or download
-  async function getSignedUrl(path?: string | null, downloadName?: string) {
-    if (!path) return null;
-    const storagePath = getStoragePath(path);
-    if (!storagePath) return null;
-
-    const { data, error } = await supabase.storage
+  async function getSignedUrl(id?: string, downloadName?: string) {
+    if (!id) return null;
+    const { data, error } = await ddsClient.storage
       .from("documents")
-      .createSignedUrl(storagePath, 60 * 15, downloadName ? { download: downloadName } : undefined);
+      .createSignedUrl(id, 60 * 15, downloadName ? { download: downloadName } : undefined);
 
     if (error || !data?.signedUrl) return null;
     return data.signedUrl;
@@ -127,7 +108,7 @@ export default function DashboardPage() {
   // Preview Action
   async function handlePreview(doc: RecentDocument) {
     setLoadingActionId(doc.id);
-    const signedUrl = await getSignedUrl(doc.path);
+    const signedUrl = await getSignedUrl(doc.id);
     setLoadingActionId(null);
     if (signedUrl) {
       setPreviewDoc({ doc, url: signedUrl });
@@ -137,7 +118,7 @@ export default function DashboardPage() {
   // Download Action
   async function handleDownload(doc: RecentDocument) {
     setLoadingActionId(doc.id);
-    const signedUrl = await getSignedUrl(doc.path, doc.name);
+    const signedUrl = await getSignedUrl(doc.id, doc.name);
     setLoadingActionId(null);
     if (signedUrl) {
       const link = document.createElement("a");
@@ -161,7 +142,7 @@ export default function DashboardPage() {
         setDocumentCount((c) => Math.max(0, c - 1));
 
         // Reload quota
-        const { data: qData } = await supabase
+        const { data: qData } = await ddsClient
           .from("user_quotas")
           .select("used_bytes, quota_limit_bytes")
           .single();

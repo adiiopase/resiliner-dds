@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getAuthenticatedUser } from "@/lib/supabaseServer";
+import { getAuthenticatedUser } from "@/lib/ddsServer";
 import {
   ADMIN_PIN_COOKIE,
   createAdminPinSessionToken,

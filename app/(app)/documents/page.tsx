@@ -2,7 +2,7 @@
 
 import { useEffect, useState, useRef } from "react";
 import Link from "next/link";
-import { supabase } from "@/lib/supabaseClient";
+import { ddsClient } from "@/lib/ddsClient";
 
 type DocumentRecord = {
   id: string;
@@ -48,12 +48,12 @@ export default function DocumentsPage() {
   useEffect(() => {
     async function loadDocs() {
       setLoading(true);
-      const { data, error } = await supabase
+      const { data, error } = await ddsClient
         .from("documents")
         .select("*")
         .order("created_at", { ascending: false });
 
-      const { data: quotaData } = await supabase
+      const { data: quotaData } = await ddsClient
         .from("user_quotas")
         .select("used_bytes, quota_limit_bytes")
         .single();
@@ -71,35 +71,11 @@ export default function DocumentsPage() {
     }
   }, []);
 
-  // Helper to extract Storage Path
-  function getStoragePath(path?: string | null) {
-    if (!path) return null;
-    if (!path.startsWith("http://") && !path.startsWith("https://")) {
-      return path;
-    }
-    try {
-      const url = new URL(path);
-      const publicPath = "/storage/v1/object/public/documents/";
-      const pathIndex = url.pathname.indexOf(publicPath);
-      if (pathIndex === -1) return null;
-      return decodeURIComponent(url.pathname.slice(pathIndex + publicPath.length));
-    } catch {
-      return path;
-    }
-  }
-
-  // Get Signed URL
-  async function getSignedUrl(path?: string | null, download?: string) {
-    if (!path) return null;
-    const storagePath = getStoragePath(path);
-    if (!storagePath) {
-      console.error("Chemin Storage invalide");
-      return null;
-    }
-
-    const { data, error } = await supabase.storage
+  async function getSignedUrl(id?: string, download?: string) {
+    if (!id) return null;
+    const { data, error } = await ddsClient.storage
       .from("documents")
-      .createSignedUrl(storagePath, 60 * 15, download ? { download } : undefined);
+      .createSignedUrl(id, 60 * 15, download ? { download } : undefined);
 
     if (error || !data?.signedUrl) {
       console.error("Impossible de générer l'URL du document", error);
@@ -111,7 +87,7 @@ export default function DocumentsPage() {
   // Preview Document
   async function handlePreview(doc: DocumentRecord) {
     setLoadingPreview(true);
-    const signedUrl = await getSignedUrl(doc.path);
+    const signedUrl = await getSignedUrl(doc.id);
     setLoadingPreview(false);
     if (signedUrl) {
       setPreviewDocData({ doc, url: signedUrl });
@@ -120,7 +96,7 @@ export default function DocumentsPage() {
 
   // Download Document
   async function handleDownload(doc: DocumentRecord) {
-    const signedUrl = await getSignedUrl(doc.path, doc.name);
+    const signedUrl = await getSignedUrl(doc.id, doc.name);
     if (signedUrl) {
       const link = document.createElement("a");
       link.href = signedUrl;
@@ -150,7 +126,7 @@ export default function DocumentsPage() {
       setDocuments((docs) => docs.filter((d) => d.id !== id));
 
       // Reload quota
-      const { data: quotaData } = await supabase
+      const { data: quotaData } = await ddsClient
         .from("user_quotas")
         .select("used_bytes, quota_limit_bytes")
         .single();
@@ -201,7 +177,7 @@ export default function DocumentsPage() {
       );
 
       // Reload quota
-      const { data: quotaData } = await supabase
+      const { data: quotaData } = await ddsClient
         .from("user_quotas")
         .select("used_bytes, quota_limit_bytes")
         .single();

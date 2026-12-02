@@ -1,14 +1,14 @@
 import { NextRequest, NextResponse } from "next/server";
 import Stripe from "stripe";
-import { getAuthenticatedUser } from "@/lib/supabaseServer";
+import { getAuthenticatedUser } from "@/lib/ddsServer";
 
 export const dynamic = "force-dynamic";
 
 export async function POST(req: NextRequest) {
   try {
-    const { user, client: supabase } = await getAuthenticatedUser(req);
+    const { user, client: ddsClient } = await getAuthenticatedUser(req);
 
-    if (!user || !supabase) {
+    if (!user || !ddsClient) {
       return NextResponse.json(
         { success: false, error: "Non autorisé", message: "Veuillez vous connecter." },
         { status: 401 }
@@ -52,22 +52,36 @@ export async function POST(req: NextRequest) {
       }
 
       // Check if invoice already created for this stripe session
-      const { data: existingInvoices } = await supabase
+      const { data: invoices, error: invoiceLookupError } = await ddsClient
         .from("invoices")
         .select("*")
-        .eq("user_id", user.id)
-        .contains("metadata", { stripe_session_id: sessionId });
+        .eq("user_id", user.id);
+      if (invoiceLookupError) {
+        return NextResponse.json({ success: false, error: "Impossible de vérifier la facture existante." }, { status: 502 });
+      }
 
-      if (existingInvoices && existingInvoices.length > 0) {
+      const existingInvoice = (invoices || []).find((invoice: { metadata?: unknown }) => {
+        let metadata = invoice.metadata;
+        if (typeof metadata === "string") {
+          try {
+            metadata = JSON.parse(metadata);
+          } catch {
+            return false;
+          }
+        }
+        return (metadata as Record<string, unknown> | null)?.stripe_session_id === sessionId;
+      });
+
+      if (existingInvoice) {
         return NextResponse.json({
           success: true,
           message: "Facture validée et payée.",
-          invoice: existingInvoices[0],
+          invoice: existingInvoice,
         });
       }
 
       // Insert new confirmed and paid invoice
-      const { data: newInvoice, error: insErr } = await supabase
+      const { data: newInvoice, error: insErr } = await ddsClient
         .from("invoices")
         .insert({
           user_id: user.id,

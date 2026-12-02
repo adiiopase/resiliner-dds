@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState, type FormEvent } from "react";
-import { supabase } from "@/lib/supabaseClient";
+import { ddsClient } from "@/lib/ddsClient";
 
 type Invoice = {
   id: string;
@@ -54,11 +54,11 @@ export default function AccountingPage() {
 
   async function loadData() {
     const [{ data: invData }, { data: ordData }] = await Promise.all([
-      supabase
+      ddsClient
         .from("invoices")
         .select("*")
         .order("created_at", { ascending: false }),
-      supabase
+      ddsClient
         .from("order_requests")
         .select("*")
         .order("created_at", { ascending: false }),
@@ -96,7 +96,7 @@ export default function AccountingPage() {
   //   };
 
   //   if (editingId) {
-  //     const { error } = await supabase
+  //     const { error } = await ddsClient
   //       .from("invoices")
   //       .update(payload)
   //       .eq("id", editingId);
@@ -108,7 +108,7 @@ export default function AccountingPage() {
   //     setStatus("Facture modifiée avec succès.");
   //     setEditingId(null);
   //   } else {
-  //     const { error } = await supabase.from("invoices").insert(payload);
+  //     const { error } = await ddsClient.from("invoices").insert(payload);
   //     if (error) {
   //       setStatus(`Erreur création : ${error.message}`);
   //       return;
@@ -131,7 +131,7 @@ export default function AccountingPage() {
 
       // Si produit OCR → calcul automatique depuis la table products
       if (form.product === "ocr_simple" || form.product === "ocr_complex") {
-        const { data: product, error } = await supabase
+        const { data: product, error } = await ddsClient
           .from("products")
           .select("price_per_page_cents")
           .eq("product_code", form.product)
@@ -166,7 +166,7 @@ export default function AccountingPage() {
       };
 
       if (editingId) {
-        const { error } = await supabase
+        const { error } = await ddsClient
           .from("invoices")
           .update(payload)
           .eq("id", editingId);
@@ -178,7 +178,7 @@ export default function AccountingPage() {
         setStatus("Facture modifiée avec succès.");
         setEditingId(null);
       } else {
-        const { error } = await supabase.from("invoices").insert(payload);
+        const { error } = await ddsClient.from("invoices").insert(payload);
         if (error) {
           setStatus(`Erreur création : ${error.message}`);
           return;
@@ -194,7 +194,7 @@ export default function AccountingPage() {
   }
 
   async function validateOrder(orderId: string) {
-    const { error } = await supabase
+    const { error } = await ddsClient
       .from("order_requests")
       .update({ status: "confirmed" })
       .eq("id", orderId);
@@ -208,7 +208,7 @@ export default function AccountingPage() {
   }
 
   async function markAsSent(invoiceId: string) {
-    const { error } = await supabase
+    const { error } = await ddsClient
       .from("invoices")
       .update({ status: "sent" })
       .eq("id", invoiceId);
@@ -276,7 +276,7 @@ export default function AccountingPage() {
             value={form.user_id}
             onChange={(e) => setForm({ ...form, user_id: e.target.value })}
             required
-            placeholder="UUID Supabase"
+            placeholder="UUID de facture"
             className="mt-2 w-full rounded-lg border border-slate-300 p-3 text-sm"
           />
         </label>

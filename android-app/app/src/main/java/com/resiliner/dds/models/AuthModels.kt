@@ -4,7 +4,6 @@ import com.google.gson.annotations.SerializedName
 
 data class AuthResponse(
     @SerializedName("access_token") val accessToken: String? = null,
-    @SerializedName("refresh_token") val refreshToken: String? = null,
     @SerializedName("token_type") val tokenType: String? = null,
     @SerializedName("expires_in") val expiresIn: Long? = null,
     @SerializedName("user") val user: UserInfo? = null
@@ -13,6 +12,7 @@ data class AuthResponse(
 data class UserInfo(
     @SerializedName("id") val id: String? = null,
     @SerializedName("email") val email: String? = null,
+    @SerializedName("role") val role: String? = null,
     @SerializedName("app_metadata") val appMetadata: AppMetadata? = null
 )
 

@@ -2,7 +2,7 @@
 
 import { Suspense, useEffect, useState } from "react";
 import { useSearchParams } from "next/navigation";
-import { supabase } from "@/lib/supabaseClient";
+import { ddsClient } from "@/lib/ddsClient";
 
 type Invoice = {
   id: string;
@@ -51,10 +51,10 @@ function BillingContent() {
 
   useEffect(() => {
     async function loadInvoices() {
-      const { data: userData } = await supabase.auth.getUser();
+      const { data: userData } = await ddsClient.auth.getUser();
       setIsManager(userData.user?.app_metadata?.role === "manager");
 
-      const { data, error } = await supabase
+      const { data, error } = await ddsClient
         .from("invoices")
         .select(
           "id, invoice_number, order_number, description, product, quantity, quantity_unit, amount_ht_cents, vat_rate, total_ttc_cents, status, due_date, created_at, source, customer_confirmed, validated_by_admin"

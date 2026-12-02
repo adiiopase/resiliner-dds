@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { supabase } from "@/lib/supabaseClient";
+import { ddsClient } from "@/lib/ddsClient";
 
 export default function UploadPage() {
   const [file, setFile] = useState<File | null>(null);
@@ -12,7 +12,7 @@ export default function UploadPage() {
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   async function loadQuota() {
-    const { data } = await supabase
+    const { data } = await ddsClient
       .from("user_quotas")
       .select("used_bytes, quota_limit_bytes")
       .single();
@@ -43,67 +43,25 @@ export default function UploadPage() {
     setIsUploading(true);
 
     try {
-      const { data: userData } = await supabase.auth.getUser();
-      if (!userData.user) {
+      const { data: userData, error: authError } = await ddsClient.auth.getUser();
+      if (authError || !userData.user) {
         setStatus("Utilisateur non connecté.");
         return;
       }
 
-      const userId = userData.user.id;
+      const { error: uploadError } = await ddsClient.storage
+        .from("documents")
+        .upload(file.name, file, { category });
 
-      const { data: quotaRes, error: quotaError } = await supabase.rpc(
-        "reserve_document_bytes",
-        { requested_bytes: file.size }
-      );
-
-      if (quotaError) {
-        setStatus(`Upload refusé : ${quotaError.message}`);
-        if (quotaError.message.includes("Quota")) {
+      if (uploadError) {
+        setStatus(`Upload refusé : ${uploadError.message}`);
+        if (uploadError.message.toLowerCase().includes("quota")) {
           await fetch("/api/quota-notification", { method: "POST" });
         }
         return;
       }
 
-      const filePath = `${userId}/${Date.now()}-${file.name}`;
-
-      const { error: uploadError } = await supabase.storage
-        .from("documents")
-        .upload(filePath, file);
-
-      if (uploadError) {
-        await supabase.rpc("release_document_bytes", {
-          released_bytes: file.size,
-        });
-        setStatus(`Erreur upload : ${uploadError.message}`);
-        return;
-      }
-
-      const { error: dbError } = await supabase.from("documents").insert({
-        name: file.name,
-        path: filePath,
-        category,
-        size_bytes: file.size,
-        expires_at: new Date(Date.now() + 48 * 60 * 60 * 1000).toISOString(),
-        user_id: userId,
-      });
-
-      if (dbError) {
-        await supabase.storage.from("documents").remove([filePath]);
-        await supabase.rpc("release_document_bytes", {
-          released_bytes: file.size,
-        });
-        setStatus(`Erreur base de données : ${dbError.message}`);
-        return;
-      }
-
-      const remainingMb = ((quotaRes?.remaining_bytes ?? 0) / 1024 / 1024).toFixed(2);
-      const warning = quotaRes?.warning
-        ? ` Attention : il vous reste ${remainingMb} Mo.`
-        : "";
-      setStatus(`Upload réussi. Le document sera conservé conformément à vos règles.${warning}`);
-      if ((quotaRes?.remaining_bytes ?? 0) === 0) {
-        await fetch("/api/quota-notification", { method: "POST" });
-      }
+      setStatus("Upload réussi. Le document sera conservé conformément à vos règles.");
       setFile(null);
       if (fileInputRef.current) {
         fileInputRef.current.value = "";

@@ -1,4 +1,4 @@
-import { supabase } from "./supabaseClient";
+import { ddsClient } from "./ddsClient";
 
 export type ProductItem = {
   id: string;
@@ -285,12 +285,12 @@ export const FALLBACK_PRODUCTS: ProductItem[] = [
 ];
 
 /**
- * Charge la liste dynamique des produits depuis la table `products` de Supabase
+ * Charge la liste dynamique des produits depuis la table `products` du backend DDS
  * avec fallback sur le catalogue structuré si la table est vide ou inaccessible.
  */
 export async function fetchDynamicProducts(): Promise<ProductItem[]> {
   try {
-    const { data, error } = await supabase
+    const { data, error } = await ddsClient
       .from("products")
       .select("*")
       .eq("is_active", true)

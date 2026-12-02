@@ -12,7 +12,6 @@ import okhttp3.RequestBody.Companion.asRequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONObject
 import java.io.File
-import java.net.URLEncoder
 import java.util.concurrent.TimeUnit
 
 data class MobileDocument(
@@ -41,14 +40,14 @@ class MobileApiRepository {
     private val mainHandler = Handler(Looper.getMainLooper())
 
     fun loadDocuments(token: String, callback: (Result<List<MobileDocument>>) -> Unit) {
-        val request = supabaseRequest(
-            "${BuildConfig.API_BASE_URL}/rest/v1/documents?select=id,name,category,size_bytes,created_at,path&order=created_at.desc",
-            token
-        ).get().build()
+        val request = ddsRequest("${BuildConfig.API_BASE_URL}/documents", token).get().build()
 
         execute(request, callback) { body ->
+            val payload = JSONObject(body)
+            val documents = payload.optJSONArray("documents") ?: payload.optJSONArray("data")
+                ?: return@execute emptyList()
             val listType = object : TypeToken<List<MobileDocument>>() {}.type
-            gson.fromJson<List<MobileDocument>>(body, listType) ?: emptyList()
+            gson.fromJson<List<MobileDocument>>(documents.toString(), listType) ?: emptyList()
         }
     }
 
@@ -68,7 +67,7 @@ class MobileApiRepository {
             .build()
 
         val request = Request.Builder()
-            .url("${BuildConfig.MOBILE_API_BASE_URL.trimEnd('/')}/api/mobile-upload")
+            .url("${BuildConfig.API_BASE_URL}/documents/upload")
             .header("Authorization", "Bearer $token")
             .post(requestBody)
             .build()
@@ -150,29 +149,20 @@ class MobileApiRepository {
         })
     }
 
-    fun createSignedUrl(path: String, token: String, callback: (Result<String>) -> Unit) {
-        val encodedPath = path.split('/').joinToString("/") {
-            URLEncoder.encode(it, Charsets.UTF_8.name()).replace("+", "%20")
-        }
-        val request = supabaseRequest(
-            "${BuildConfig.API_BASE_URL}/storage/v1/object/sign/documents/$encodedPath",
-            token
-        )
-            .post("""{"expiresIn":900}""".toRequestBody("application/json".toMediaType()))
-            .build()
+    fun createSignedUrl(documentId: String, token: String, callback: (Result<String>) -> Unit) {
+        val request = ddsRequest(
+            "${BuildConfig.API_BASE_URL}/documents/$documentId/signed-url",
+            token,
+        ).get().build()
 
         execute(request, callback) { body ->
             val json = JSONObject(body)
-            val signedPath = json.optString("signedURL").ifBlank { json.getString("signedUrl") }
-            if (signedPath.startsWith("http")) signedPath
-            else if (signedPath.startsWith("/storage/v1/")) "${BuildConfig.API_BASE_URL}$signedPath"
-            else "${BuildConfig.API_BASE_URL}/storage/v1$signedPath"
+            json.getString("signed_url")
         }
     }
 
-    private fun supabaseRequest(url: String, token: String) = Request.Builder()
+    private fun ddsRequest(url: String, token: String) = Request.Builder()
         .url(url)
-        .header("apikey", BuildConfig.SUPABASE_ANON_KEY)
         .header("Authorization", "Bearer $token")
         .header("Accept", "application/json")
 

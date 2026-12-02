@@ -9,7 +9,7 @@ import com.resiliner.dds.databinding.ActivityLoginBinding
 
 class LoginActivity : AppCompatActivity() {
     private lateinit var binding: ActivityLoginBinding
-    private val repository = SupabaseAuthRepository()
+    private val repository = DdsAuthRepository()
     private val mobileApiRepository = MobileApiRepository()
     private var pendingAdminAuth: com.resiliner.dds.models.AuthResponse? = null
     private var pendingAdminEmail = ""
@@ -35,7 +35,7 @@ class LoginActivity : AppCompatActivity() {
                     setLoading(false)
                     result.onSuccess { auth ->
                         val authenticatedEmail = auth.user?.email ?: email
-                        val role = auth.user?.appMetadata?.role.orEmpty()
+                        val role = auth.user?.role ?: auth.user?.appMetadata?.role.orEmpty()
                         if (role == "manager" || isAdminEmail(authenticatedEmail)) {
                             pendingAdminAuth = auth
                             pendingAdminEmail = authenticatedEmail
@@ -120,7 +120,6 @@ class LoginActivity : AppCompatActivity() {
         SessionManager(this).saveSession(
             email = email,
             accessToken = auth.accessToken.orEmpty(),
-            refreshToken = auth.refreshToken.orEmpty(),
             expiresInSeconds = auth.expiresIn ?: 3600,
             userRole = role,
             adminPinCookie = adminPinCookie

@@ -1,21 +1,17 @@
-import { supabase } from "./supabaseClient";
+import { ddsClient } from "./ddsClient";
 
 export const MAX_QUOTA = 2 * 1024 * 1024; // 2 Mo
 
 export async function getUserStorageUsage(userId: string) {
-    const { data: files, error } = await supabase.storage
+    const { data: documents, error } = await ddsClient
         .from("documents")
-        .list(userId, { limit: 100 });
+        .select("size_bytes")
+        .eq("user_id", userId);
 
-    if (error || !files) {
-        if (error) console.error("Erreur listage fichiers :", error);
-        return 0;
-    }
+    if (error) throw new Error(`Erreur de chargement du quota DDS : ${error.message}`);
 
-    let total = 0;
-    for (const file of files) {
-        total += file.metadata?.size ?? 0;
-    }
-
-    return total; // bytes
+    return (documents ?? []).reduce(
+        (total: number, document: { size_bytes?: number }) => total + (document.size_bytes ?? 0),
+        0,
+    );
 }

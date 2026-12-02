@@ -1,7 +1,7 @@
-import { supabase } from "@/lib/supabaseClient";
+import { ddsClient } from "@/lib/ddsClient";
 
 export async function calculateOcrPrice(ocrType: string, pageCount: number) {
-  const { data: product, error } = await supabase
+  const { data: product, error } = await ddsClient
     .from("products")
     .select("price_per_page_cents")
     .eq("product_code", ocrType)

@@ -2,7 +2,7 @@
 
 import { Suspense, useState, useEffect, type FormEvent } from "react";
 import { useSearchParams } from "next/navigation";
-import { supabase } from "@/lib/supabaseClient";
+import { ddsClient } from "@/lib/ddsClient";
 import { fetchDynamicProducts, ProductItem, FALLBACK_PRODUCTS } from "@/lib/products";
 
 function QuoteFormContent() {
@@ -15,7 +15,7 @@ function QuoteFormContent() {
   const [status, setStatus] = useState("");
   const [loading, setLoading] = useState(false);
 
-  // 1. Load dynamic products from Supabase products table
+  // 1. Load dynamic products from the DDS backend
   useEffect(() => {
     async function loadData() {
       const prods = await fetchDynamicProducts();
@@ -24,7 +24,7 @@ function QuoteFormContent() {
       }
 
       // Pre-fill user company if logged in
-      const { data: authData } = await supabase.auth.getUser();
+      const { data: authData } = await ddsClient.auth.getUser();
       if (authData.user) {
         const meta = authData.user.user_metadata;
         if (meta?.company) setCompany(meta.company);
@@ -59,13 +59,13 @@ function QuoteFormContent() {
     setLoading(true);
 
     try {
-      const { data: userData } = await supabase.auth.getUser();
+      const { data: userData } = await ddsClient.auth.getUser();
       if (!userData.user) {
         setStatus("Vous devez être connecté pour envoyer une demande.");
         return;
       }
 
-      const { error } = await supabase.from("quote_requests").insert({
+      const { error } = await ddsClient.from("quote_requests").insert({
         user_id: userData.user.id,
         company,
         service,

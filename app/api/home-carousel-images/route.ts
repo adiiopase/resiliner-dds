@@ -1,32 +1,31 @@
 import { readdir } from "node:fs/promises";
 import path from "node:path";
-import { createClient } from "@supabase/supabase-js";
+import { DDS_API_URL } from "@/lib/ddsClient";
 
 const allowedImageExtension = /\.(avif|gif|jpe?g|png|webp)$/i;
 
 export async function GET() {
-  const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
-  const anonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
-
-  if (supabaseUrl && anonKey) {
-    const supabase = createClient(supabaseUrl, anonKey);
-    const { data, error } = await supabase
-      .from("homepage_banners")
-      .select("title, alt_text, image_url")
-      .eq("is_active", true)
-      .order("sort_order", { ascending: true });
-
-    if (!error) {
+  try {
+    const response = await fetch(`${DDS_API_URL}/homepage-banners`, {
+      cache: "no-store",
+    });
+    if (response.ok) {
+      const payload = await response.json();
+      const banners = payload.images || payload.data || [];
       return Response.json(
         {
-          images: data.map((banner) => ({
+          images: banners.map((banner: { title?: string; alt_text?: string; image_url?: string }) => ({
             src: banner.image_url,
-            alt: banner.alt_text || banner.title,
+            alt: banner.alt_text || banner.title || "",
           })),
         },
         { headers: { "Cache-Control": "no-store, max-age=0" } },
       );
     }
+
+    console.error(`L’API DDS a répondu ${response.status} pour les bannières.`);
+  } catch (error) {
+    console.error("API DDS indisponible pour les bannières publiques.", error);
   }
 
   try {
@@ -44,10 +43,8 @@ export async function GET() {
       { images },
       { headers: { "Cache-Control": "no-store, max-age=0" } },
     );
-  } catch {
-    return Response.json(
-      { images: [] },
-      { headers: { "Cache-Control": "no-store, max-age=0" } },
-    );
+  } catch (error) {
+    console.error("Impossible de charger les images locales du carrousel.", error);
+    return Response.json({ error: "Images du carrousel indisponibles." }, { status: 500 });
   }
 }

@@ -1,13 +1,13 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getAuthenticatedUser } from "@/lib/supabaseServer";
+import { getAuthenticatedUser } from "@/lib/ddsServer";
 
 export const dynamic = "force-dynamic";
 
 export async function POST(req: NextRequest) {
   try {
-    const { user, client: supabase } = await getAuthenticatedUser(req);
+    const { user, client: ddsClient } = await getAuthenticatedUser(req);
 
-    if (!user || !supabase) {
+    if (!user || !ddsClient) {
       return NextResponse.json(
         { valid: false, error: "Utilisateur non connecté", message: "Veuillez vous connecter pour vérifier votre licence." },
         { status: 401 }
@@ -25,17 +25,23 @@ export async function POST(req: NextRequest) {
     }
 
     // 1. Check in user_licenses table by license_number or ID for this user or global license registry
-    const { data: matchedLicenses, error: dbErr } = await supabase
+    const { data: licenses, error: dbErr } = await ddsClient
       .from("user_licenses")
       .select("*")
-      .or(`license_number.ilike.${licenseNumberInput},id.eq.${licenseNumberInput.length === 36 ? licenseNumberInput : '00000000-0000-0000-0000-000000000000'}`)
       .order("created_at", { ascending: false });
 
     if (dbErr) {
       console.warn("Erreur requête licence:", dbErr.message);
     }
 
-    let foundLicense = matchedLicenses && matchedLicenses.length > 0 ? matchedLicenses[0] : null;
+    const normalizedInput = licenseNumberInput.toLowerCase();
+    let foundLicense = (licenses || []).find((license: {
+      id: string;
+      license_number?: string | null;
+    }) =>
+      license.id.toLowerCase() === normalizedInput ||
+      license.license_number?.toLowerCase() === normalizedInput
+    ) || null;
 
     // 2. If not found in DB but matches recognizable demo/test formats, auto-register it for the user
     if (!foundLicense) {
@@ -54,7 +60,7 @@ export async function POST(req: NextRequest) {
         const planName = isYearly ? "Licence Annuelle Entreprise (Scan & Stockage Illimité)" : "Licence Mensuelle Pro (Scan & Stockage)";
         const quotaBytes = isYearly ? 1073741824 : 52428800; // 1 Go vs 50 Mo
 
-        const { data: createdLic } = await supabase
+        const { data: createdLic, error: createError } = await ddsClient
           .from("user_licenses")
           .insert({
             user_id: user.id,
@@ -68,7 +74,7 @@ export async function POST(req: NextRequest) {
           .select()
           .single();
 
-        if (createdLic) {
+        if (createdLic && !createError) {
           foundLicense = createdLic;
         }
       }

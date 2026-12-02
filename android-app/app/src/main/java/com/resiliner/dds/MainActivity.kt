@@ -33,36 +33,13 @@ class MainActivity : AppCompatActivity() {
                 return@postDelayed
             }
 
-            val refreshToken = sessionManager.getRefreshToken()
             if (!sessionManager.isAccessTokenExpired()) {
                 openScreen(DashboardActivity::class.java)
                 return@postDelayed
             }
 
-            if (refreshToken.isNullOrBlank()) {
-                sessionManager.clear()
-                openScreen(HomeActivity::class.java)
-                return@postDelayed
-            }
-
-            SupabaseAuthRepository().refreshSession(refreshToken) { result ->
-                runOnUiThread {
-                    result.onSuccess { auth ->
-                        sessionManager.saveSession(
-                            email = auth.user?.email ?: sessionManager.getUserEmail().orEmpty(),
-                            accessToken = auth.accessToken.orEmpty(),
-                            refreshToken = auth.refreshToken ?: refreshToken,
-                            expiresInSeconds = auth.expiresIn ?: 3600,
-                            userRole = auth.user?.appMetadata?.role ?: sessionManager.getUserRole() ?: "user",
-                            adminPinCookie = sessionManager.getAdminPinCookie()
-                        )
-                        openScreen(DashboardActivity::class.java)
-                    }.onFailure {
-                        sessionManager.clear()
-                        openScreen(HomeActivity::class.java)
-                    }
-                }
-            }
+            sessionManager.clear()
+            openScreen(HomeActivity::class.java)
         }, 900)
     }
 

@@ -8,7 +8,6 @@ class SessionManager(context: Context) {
     fun saveSession(
         email: String,
         accessToken: String,
-        refreshToken: String,
         expiresInSeconds: Long = 3600,
         userRole: String = "user",
         adminPinCookie: String? = null
@@ -16,7 +15,6 @@ class SessionManager(context: Context) {
         prefs.edit()
             .putString("email", email)
             .putString("access_token", accessToken)
-            .putString("refresh_token", refreshToken)
             .putLong("expires_at", System.currentTimeMillis() + expiresInSeconds * 1000)
             .putString("user_role", userRole)
             .putBoolean("is_admin", userRole == "manager" || isAdminEmail(email))
@@ -27,7 +25,6 @@ class SessionManager(context: Context) {
     fun getUserEmail(): String? = prefs.getString("email", null)
     fun getUserRole(): String? = prefs.getString("user_role", null)
     fun getAccessToken(): String? = prefs.getString("access_token", null)
-    fun getRefreshToken(): String? = prefs.getString("refresh_token", null)
     fun getAdminPinCookie(): String? = prefs.getString("admin_pin_cookie", null)
 
     fun isLoggedIn(): Boolean = !getAccessToken().isNullOrBlank()

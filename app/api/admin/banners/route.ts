@@ -1,287 +1,109 @@
-import { randomUUID } from "node:crypto";
-import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { NextRequest, NextResponse } from "next/server";
 import { ADMIN_PIN_COOKIE, verifyAdminPinSessionToken } from "@/lib/adminPin";
-import { getAuthenticatedUser } from "@/lib/supabaseServer";
+import { DDS_API_URL } from "@/lib/ddsClient";
+import { getAuthenticatedUser } from "@/lib/ddsServer";
 
 export const dynamic = "force-dynamic";
 
-const allowedImageTypes: Record<string, string> = {
-  "image/avif": "avif",
-  "image/gif": "gif",
-  "image/jpeg": "jpg",
-  "image/png": "png",
-  "image/webp": "webp",
-};
-const maxImageBytes = 10 * 1024 * 1024;
-
-type AdminAccess =
-  | { authorized: true; client: SupabaseClient }
-  | { authorized: false; response: NextResponse };
-
-async function requireAdmin(req: NextRequest): Promise<AdminAccess> {
+async function authorize(req: NextRequest) {
   const { user } = await getAuthenticatedUser(req);
   const email = user?.email?.toLowerCase();
   const isManager = Boolean(
     user &&
-      (user.app_metadata?.role === "manager" ||
+      (user.role === "manager" ||
+        user.app_metadata?.role === "manager" ||
         email === "adiiopase@gmail.com" ||
         email === "adiopa@yahoo.fr"),
   );
 
-  if (!user) {
+  if (!user || !isManager) {
     return {
-      authorized: false,
-      response: NextResponse.json({ error: "Authentification requise." }, { status: 401 }),
-    };
-  }
-  if (!isManager) {
-    return {
-      authorized: false,
-      response: NextResponse.json({ error: "Accès administrateur requis." }, { status: 403 }),
+      error: NextResponse.json(
+        { error: user ? "Accès administrateur requis." : "Authentification requise." },
+        { status: user ? 403 : 401 },
+      ),
     };
   }
   if (!verifyAdminPinSessionToken(req.cookies.get(ADMIN_PIN_COOKIE)?.value)) {
     return {
-      authorized: false,
-      response: NextResponse.json({ error: "Authentification administrateur renforcée requise." }, { status: 403 }),
-    };
-  }
-
-  const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
-  const serviceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
-  if (!url || !serviceRoleKey) {
-    return {
-      authorized: false,
-      response: NextResponse.json(
-        { error: "Configuration serveur Supabase indisponible." },
-        { status: 503 },
+      error: NextResponse.json(
+        { error: "Authentification administrateur renforcée requise." },
+        { status: 403 },
       ),
     };
   }
 
-  return {
-    authorized: true,
-    client: createClient(url, serviceRoleKey, {
-      auth: { autoRefreshToken: false, persistSession: false },
-    }),
-  };
+  const token =
+    req.headers.get("authorization")?.replace(/^Bearer\s+/i, "").trim() ||
+    req.cookies.get("dds_session_token")?.value;
+  if (!token) {
+    return { error: NextResponse.json({ error: "Session expirée." }, { status: 401 }) };
+  }
+  return { token };
+}
+
+async function forward(
+  req: NextRequest,
+  method: "GET" | "POST" | "DELETE",
+  action?: "update",
+) {
+  const authorization = await authorize(req);
+  if (authorization.error) return authorization.error;
+
+  const headers = new Headers({
+    Authorization: `Bearer ${authorization.token}`,
+  });
+  let body: BodyInit | undefined;
+
+  if (method !== "GET") {
+    if (action === "update" && req.headers.get("content-type")?.includes("multipart/form-data")) {
+      const form = await req.formData();
+      form.set("action", "update");
+      body = form;
+    } else if (action === "update") {
+      const data = await req.json();
+      headers.set("Content-Type", "application/json");
+      body = JSON.stringify({ ...data, action: "update" });
+    } else {
+      const contentType = req.headers.get("content-type");
+      if (contentType) headers.set("Content-Type", contentType);
+      body = await req.arrayBuffer();
+    }
+  }
+
+  try {
+    const response = await fetch(`${DDS_API_URL}/admin/banners`, {
+      method,
+      headers,
+      body,
+      cache: "no-store",
+    });
+    const responseBody = await response.text();
+    return new NextResponse(responseBody, {
+      status: response.status,
+      headers: {
+        "Content-Type": response.headers.get("content-type") || "application/json",
+        "Cache-Control": "no-store",
+      },
+    });
+  } catch (error) {
+    console.error("Erreur de connexion à l’API DDS pour les bannières.", error);
+    return NextResponse.json({ error: "API DDS indisponible." }, { status: 502 });
+  }
 }
 
 export async function GET(req: NextRequest) {
-  const access = await requireAdmin(req);
-  if (!access.authorized) return access.response;
-
-  const { data, error } = await access.client
-    .from("homepage_banners")
-    .select("id, title, alt_text, image_url, storage_path, is_active, sort_order, created_at")
-    .order("sort_order", { ascending: true })
-    .order("created_at", { ascending: true });
-
-  if (error) return NextResponse.json({ error: error.message }, { status: 500 });
-  return NextResponse.json({ banners: data });
+  return forward(req, "GET");
 }
 
 export async function POST(req: NextRequest) {
-  const access = await requireAdmin(req);
-  if (!access.authorized) return access.response;
-
-  const form = await req.formData();
-  const image = form.get("image");
-  const title = String(form.get("title") || "").trim();
-  const altText = String(form.get("alt_text") || "").trim();
-
-  if (!(image instanceof File) || !title) {
-    return NextResponse.json(
-      { error: "Une image et un titre sont obligatoires." },
-      { status: 400 },
-    );
-  }
-
-  const extension = allowedImageTypes[image.type];
-  if (!extension) {
-    return NextResponse.json(
-      { error: "Format non pris en charge. Utilise JPEG, PNG, WebP, AVIF ou GIF." },
-      { status: 415 },
-    );
-  }
-  if (image.size <= 0 || image.size > maxImageBytes) {
-    return NextResponse.json(
-      { error: "L’image doit peser entre 1 octet et 10 Mo." },
-      { status: 413 },
-    );
-  }
-
-  const storagePath = `${randomUUID()}.${extension}`;
-  const { error: uploadError } = await access.client.storage
-    .from("home-carousel")
-    .upload(storagePath, await image.arrayBuffer(), {
-      contentType: image.type,
-      upsert: false,
-    });
-
-  if (uploadError) {
-    return NextResponse.json({ error: uploadError.message }, { status: 500 });
-  }
-
-  const { data: publicUrl } = access.client.storage
-    .from("home-carousel")
-    .getPublicUrl(storagePath);
-  const { data: lastBanner } = await access.client
-    .from("homepage_banners")
-    .select("sort_order")
-    .order("sort_order", { ascending: false })
-    .limit(1)
-    .maybeSingle();
-
-  const { data, error } = await access.client
-    .from("homepage_banners")
-    .insert({
-      title,
-      alt_text: altText || title,
-      image_url: publicUrl.publicUrl,
-      storage_path: storagePath,
-      sort_order: (lastBanner?.sort_order ?? -1) + 1,
-    })
-    .select("id, title, alt_text, image_url, storage_path, is_active, sort_order, created_at")
-    .single();
-
-  if (error) {
-    await access.client.storage.from("home-carousel").remove([storagePath]);
-    return NextResponse.json({ error: error.message }, { status: 500 });
-  }
-
-  return NextResponse.json({ banner: data }, { status: 201 });
+  return forward(req, "POST");
 }
 
 export async function PATCH(req: NextRequest) {
-  const access = await requireAdmin(req);
-  if (!access.authorized) return access.response;
-
-  const isMultipart = req.headers.get("content-type")?.includes("multipart/form-data") || false;
-  const body = isMultipart ? await req.formData() : await req.json();
-  const id = typeof body.get === "function"
-    ? String(body.get("id") || "")
-    : typeof body.id === "string" ? body.id : "";
-  const changes: Record<string, string | number | boolean> = {};
-  let newStoragePath = "";
-  let oldStoragePath: string | null = null;
-
-  if (isMultipart) {
-    const form = body as FormData;
-    const image = form.get("image");
-    const title = String(form.get("title") || "").trim();
-    if (!(image instanceof File) || !title) {
-      return NextResponse.json({ error: "Une nouvelle image et un titre sont obligatoires." }, { status: 400 });
-    }
-
-    const extension = allowedImageTypes[image.type];
-    if (!extension) {
-      return NextResponse.json({ error: "Format d’image non pris en charge." }, { status: 415 });
-    }
-    if (image.size <= 0 || image.size > maxImageBytes) {
-      return NextResponse.json({ error: "L’image doit peser au maximum 10 Mo." }, { status: 413 });
-    }
-
-    const { data: current, error: findError } = await access.client
-      .from("homepage_banners")
-      .select("storage_path")
-      .eq("id", id)
-      .single();
-    if (findError || !current) {
-      return NextResponse.json({ error: "Bannière introuvable." }, { status: 404 });
-    }
-
-    newStoragePath = `${randomUUID()}.${extension}`;
-    const { error: uploadError } = await access.client.storage
-      .from("home-carousel")
-      .upload(newStoragePath, await image.arrayBuffer(), {
-        contentType: image.type,
-        upsert: false,
-      });
-    if (uploadError) {
-      return NextResponse.json({ error: uploadError.message }, { status: 500 });
-    }
-
-    const { data: publicUrl } = access.client.storage
-      .from("home-carousel")
-      .getPublicUrl(newStoragePath);
-    oldStoragePath = current.storage_path;
-    changes.title = title;
-    changes.alt_text = String(form.get("alt_text") || "").trim() || title;
-    changes.image_url = publicUrl.publicUrl;
-    changes.storage_path = newStoragePath;
-  } else {
-    const jsonBody = body as Record<string, unknown>;
-    if (typeof jsonBody.title === "string" && jsonBody.title.trim()) changes.title = jsonBody.title.trim();
-    if (typeof jsonBody.alt_text === "string") changes.alt_text = jsonBody.alt_text.trim();
-    if (typeof jsonBody.is_active === "boolean") changes.is_active = jsonBody.is_active;
-    if (Number.isInteger(jsonBody.sort_order)) changes.sort_order = jsonBody.sort_order as number;
-  }
-
-  if (!id || !Object.keys(changes).length) {
-    if (newStoragePath) await access.client.storage.from("home-carousel").remove([newStoragePath]);
-    return NextResponse.json(
-      { error: "Identifiant ou modifications invalides." },
-      { status: 400 },
-    );
-  }
-
-  changes.updated_at = new Date().toISOString();
-  const { data, error } = await access.client
-    .from("homepage_banners")
-    .update(changes)
-    .eq("id", id)
-    .select("id, title, alt_text, image_url, storage_path, is_active, sort_order, created_at")
-    .single();
-
-  if (error) {
-    if (newStoragePath) await access.client.storage.from("home-carousel").remove([newStoragePath]);
-    return NextResponse.json({ error: error.message }, { status: 500 });
-  }
-
-  if (oldStoragePath) {
-    await access.client.storage.from("home-carousel").remove([oldStoragePath]);
-  }
-  return NextResponse.json({ banner: data });
+  return forward(req, "POST", "update");
 }
 
 export async function DELETE(req: NextRequest) {
-  const access = await requireAdmin(req);
-  if (!access.authorized) return access.response;
-
-  const body = await req.json();
-  const id = typeof body.id === "string" ? body.id : "";
-  if (!id) return NextResponse.json({ error: "Identifiant manquant." }, { status: 400 });
-
-  const { data: banner, error: findError } = await access.client
-    .from("homepage_banners")
-    .select("id, storage_path")
-    .eq("id", id)
-    .single();
-
-  if (findError || !banner) {
-    return NextResponse.json({ error: "Bannière introuvable." }, { status: 404 });
-  }
-
-  const { error } = await access.client
-    .from("homepage_banners")
-    .delete()
-    .eq("id", id);
-
-  if (error) return NextResponse.json({ error: error.message }, { status: 500 });
-
-  if (banner.storage_path) {
-    const { error: storageError } = await access.client.storage
-      .from("home-carousel")
-      .remove([banner.storage_path]);
-    if (storageError) {
-      return NextResponse.json({
-        success: true,
-        warning: `Bannière supprimée, mais le fichier de stockage n’a pas pu être supprimé : ${storageError.message}`,
-      });
-    }
-  }
-
-  return NextResponse.json({ success: true });
+  return forward(req, "DELETE");
 }

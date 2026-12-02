@@ -2,7 +2,7 @@
 
 import { useState, useRef, useEffect, useCallback } from "react";
 import { createWorker } from "tesseract.js";
-import { supabase } from "@/lib/supabaseClient";
+import { ddsClient } from "@/lib/ddsClient";
 import { renderPdfToDataUrls } from "@/lib/pdfRenderer";
 import {
   extractFieldsFromText,
@@ -771,19 +771,19 @@ export default function StudioOcrPage() {
     document.body.removeChild(link);
   };
 
-  // Save to Documents (GED) in PostgreSQL & Supabase
+  // Save to the DDS document backend
   const handleSaveToGed = async () => {
     if (!ocrResult || !selectedImage) return;
     setSavingDoc(true);
     setSaveSuccess(false);
 
     try {
-      const { data: authData } = await supabase.auth.getUser();
+      const { data: authData } = await ddsClient.auth.getUser();
       const user = authData?.user;
       if (!user) throw new Error("Veuillez vous connecter pour enregistrer ce document.");
 
       // Insert record in documents table with OCR metadata
-      const { error: insertError } = await supabase.from("documents").insert({
+      const { error: insertError } = await ddsClient.from("documents").insert({
         user_id: user.id,
         name: filename,
         category: ocrResult.document.classifiedType || "Facture",

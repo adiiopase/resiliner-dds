@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getAuthenticatedUser } from "@/lib/supabaseServer";
+import { getAuthenticatedUser } from "@/lib/ddsServer";
 import { processOcrDocument } from "@/lib/ocrEngine";
 
 export const maxDuration = 60; // Allow sufficient duration for OCR processing

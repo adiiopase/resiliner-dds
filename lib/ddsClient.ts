@@ -1,5 +1,5 @@
 // ============================================================================
-// DigitalDocs Solutions - Sovereign API Client (Replaces Supabase with PHP/MySQL)
+// DigitalDocs Solutions - API client for the PHP/MySQL backend
 // Backend: https://dds.digitds.cloud/api
 // ============================================================================
 
@@ -56,6 +56,7 @@ class QueryBuilder {
   private isSingle = false;
   private payload: any = null;
   private countMode: string | null = null;
+  private headOnly = false;
 
   constructor(table: string) {
     this.table = table;
@@ -64,6 +65,7 @@ class QueryBuilder {
   select(_fields?: string, options?: { count?: string; head?: boolean }) {
     this.action = "select";
     if (options?.count) this.countMode = options.count;
+    this.headOnly = options?.head ?? false;
     return this;
   }
 
@@ -128,7 +130,11 @@ class QueryBuilder {
           const res = await fetch(`${DDS_API_URL}/homepage-banners`, { headers });
           const json = await res.json();
           const items = json.images || json.data || [];
-          return { data: this.isSingle ? (items[0] || null) : items, error: null, count: items.length };
+          return {
+            data: this.isSingle ? (items[0] || null) : items,
+            error: null,
+            count: items.length,
+          };
         }
       }
 
@@ -143,6 +149,8 @@ class QueryBuilder {
           order: this.orderClause,
           limit: this.limitVal,
           single: this.isSingle,
+          count: this.countMode,
+          head: this.headOnly,
           data: this.payload,
         }),
       });
@@ -152,7 +160,7 @@ class QueryBuilder {
         return { data: null, error: { message: result.error || "Query failed" }, count: 0 };
       }
       const data = result.data;
-      const count = Array.isArray(data) ? data.length : data ? 1 : 0;
+      const count = result.count ?? (Array.isArray(data) ? data.length : data ? 1 : 0);
       return { data, error: null, count };
     } catch (err: any) {
       return { data: null, error: { message: err.message || "Network error" }, count: 0 };
@@ -164,40 +172,7 @@ class QueryBuilder {
   }
 }
 
-class RealtimeChannel {
-  private name: string;
-  constructor(name: string) {
-    this.name = name;
-  }
-  on(_event: string, _opts: any, _callback?: any) {
-    return this;
-  }
-  subscribe(callback?: (status: string) => void) {
-    if (callback) setTimeout(() => callback("SUBSCRIBED"), 10);
-    return this;
-  }
-  presenceState<T = any>(): Record<string, any> {
-    return {};
-  }
-  async track(presence: any) {
-    try {
-      await fetch(`${DDS_API_URL}/session/heartbeat`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(presence),
-      });
-    } catch {}
-    return "ok";
-  }
-  async untrack() {
-    return "ok";
-  }
-  async unsubscribe() {
-    return "ok";
-  }
-}
-
-export const supabase = {
+export const ddsClient = {
   auth: {
     async signInWithPassword({ email, password }: { email: string; password: string }) {
       try {
@@ -258,16 +233,39 @@ export const supabase = {
     },
 
     async signOut() {
+      const token = getStoredToken();
       clearSession();
       try {
-        await fetch(`${DDS_API_URL}/auth/logout`, { method: "POST" });
-      } catch {}
+        const response = await fetch(`${DDS_API_URL}/auth/logout`, {
+          method: "POST",
+          headers: token ? { Authorization: `Bearer ${token}` } : {},
+        });
+        if (!response.ok) return { error: { message: "La déconnexion serveur a échoué." } };
+      } catch (err: any) {
+        return { error: { message: err.message || "API DDS indisponible." } };
+      }
       return { error: null };
     },
 
     async getUser() {
-      const user = getStoredUser();
-      if (user) {
+      const token = getStoredToken();
+      if (!token) return { data: { user: null }, error: null };
+      try {
+        const response = await fetch(`${DDS_API_URL}/auth/user`, {
+          headers: { Authorization: `Bearer ${token}` },
+          cache: "no-store",
+        });
+        const payload = await response.json();
+        if (!response.ok) {
+          if (response.status === 401) clearSession();
+          return { data: { user: null }, error: { message: payload.error || "Session invalide." } };
+        }
+        const user = payload.user;
+        if (!user?.id) {
+          clearSession();
+          return { data: { user: null }, error: { message: "Réponse d’authentification DDS invalide." } };
+        }
+        localStorage.setItem("dds_user", JSON.stringify(user));
         return {
           data: {
             user: {
@@ -278,14 +276,17 @@ export const supabase = {
           },
           error: null,
         };
+      } catch (err: any) {
+        return { data: { user: null }, error: { message: err.message || "API DDS indisponible." } };
       }
-      return { data: { user: null }, error: null };
     },
 
     async getSession() {
-      const user = getStoredUser();
       const token = getStoredToken();
-      if (user && token) {
+      if (token) {
+        const { data } = await this.getUser();
+        const user = data.user;
+        if (!user) return { data: { session: null }, error: null };
         return {
           data: {
             session: {
@@ -293,8 +294,8 @@ export const supabase = {
               token_type: "bearer",
               user: {
                 ...user,
-                app_metadata: { role: user.role },
-                user_metadata: { role: user.role },
+                app_metadata: user.app_metadata || { role: user.role },
+                user_metadata: user.user_metadata || { role: user.role },
               },
             },
           },
@@ -337,7 +338,30 @@ export const supabase = {
     from(bucket: string) {
       return {
         async list(_path?: string, _options?: any): Promise<{ data: Array<{ name: string; metadata?: { size?: number } }> | null; error: any }> {
-          return { data: [], error: null };
+          if (bucket !== "documents") {
+            return { data: null, error: { message: "Conteneur DDS non pris en charge." } };
+          }
+          try {
+            const token = getStoredToken();
+            const response = await fetch(`${DDS_API_URL}/documents`, {
+              headers: token ? { Authorization: `Bearer ${token}` } : {},
+              cache: "no-store",
+            });
+            const payload = await response.json();
+            if (!response.ok) {
+              return { data: null, error: { message: payload.error || "Chargement des documents impossible." } };
+            }
+            const documents = payload.documents || payload.data || [];
+            return {
+              data: documents.map((doc: { id: string; size_bytes?: number }) => ({
+                name: doc.id,
+                metadata: { size: doc.size_bytes || 0 },
+              })),
+              error: null,
+            };
+          } catch (err: any) {
+            return { data: null, error: { message: err.message || "API DDS indisponible." } };
+          }
         },
 
         async upload(filePath: string, file: File | Blob | Buffer, options?: any) {
@@ -345,8 +369,8 @@ export const supabase = {
             const token = getStoredToken();
             const formData = new FormData();
             formData.append("file", file as any);
-            formData.append("path", filePath);
-            if (options?.contentType) formData.append("contentType", options.contentType);
+            formData.append("fileName", filePath.split("/").pop() || "document");
+            if (options?.category) formData.append("category", options.category);
 
             const headers: Record<string, string> = {};
             if (token) headers["Authorization"] = `Bearer ${token}`;
@@ -358,7 +382,7 @@ export const supabase = {
             });
             const data = await res.json();
             if (!res.ok) return { data: null, error: { message: data.error || "Upload failed" } };
-            return { data: { path: filePath, ...data }, error: null };
+            return { data: data.document || data, error: null };
           } catch (err: any) {
             return { data: null, error: { message: err.message || "Upload error" } };
           }
@@ -368,7 +392,9 @@ export const supabase = {
           if (filePath.startsWith("http://") || filePath.startsWith("https://")) {
             return { data: { signedUrl: filePath }, error: null };
           }
-          const signedUrl = `${DDS_API_URL}/documents/download/${encodeURIComponent(filePath)}`;
+          const signedUrl = typeof window === "undefined"
+            ? `${DDS_API_URL}/documents/download/${encodeURIComponent(filePath)}`
+            : `${window.location.origin}/api/documents/${encodeURIComponent(filePath)}/download`;
           return { data: { signedUrl }, error: null };
         },
 
@@ -376,10 +402,14 @@ export const supabase = {
           try {
             const token = getStoredToken();
             for (const p of paths) {
-              await fetch(`${DDS_API_URL}/documents/${encodeURIComponent(p)}`, {
+              const response = await fetch(`${DDS_API_URL}/documents/${encodeURIComponent(p)}`, {
                 method: "DELETE",
                 headers: token ? { Authorization: `Bearer ${token}` } : {},
               });
+              if (!response.ok) {
+                const payload = await response.json();
+                return { data: null, error: { message: payload.error || "Suppression du document impossible." } };
+              }
             }
             return { data: paths, error: null };
           } catch (err: any) {
@@ -390,37 +420,4 @@ export const supabase = {
     },
   },
 
-  async rpc(fnName: string, args?: any): Promise<{ data: any; error: any }> {
-    try {
-      if (fnName === "reserve_document_bytes") {
-        return {
-          data: {
-            used_bytes: args?.requested_bytes || 0,
-            remaining_bytes: 2097152,
-            limit_bytes: 2097152,
-            warning: false,
-          },
-          error: null,
-        };
-      }
-      if (fnName === "release_document_bytes") {
-        return { data: { released: args?.released_bytes || 0, remaining_bytes: 2097152 }, error: null };
-      }
-      return { data: { remaining_bytes: 2097152 }, error: null };
-    } catch (err: any) {
-      return { data: null, error: { message: err.message } };
-    }
-  },
-
-  channel(name: string, _options?: any) {
-    return new RealtimeChannel(name);
-  },
-
-  getChannels(): any[] {
-    return [];
-  },
-
-  removeChannel(_channel: any) {
-    return Promise.resolve("ok");
-  },
 };

@@ -6,6 +6,10 @@ plugins {
 val mobileApiBaseUrl = providers.gradleProperty("mobileApiBaseUrl")
     .orElse("http://10.0.2.2:3000")
     .get()
+val ddsApiBaseUrl = providers.gradleProperty("ddsApiBaseUrl")
+    .orElse("https://dds.digitds.cloud/api")
+    .get()
+    .trimEnd('/')
 
 android {
     namespace = "com.resiliner.dds"
@@ -21,12 +25,7 @@ android {
         buildConfigField(
             "String",
             "API_BASE_URL",
-            "\"https://rkpjjwapbjommuhphscx.supabase.co\""
-        )
-        buildConfigField(
-            "String",
-            "SUPABASE_ANON_KEY",
-            "\"sb_publishable_tL_O5hLyhYcfzXlmuPzWFQ_rAsWDIzb\""
+            "\"$ddsApiBaseUrl\""
         )
         buildConfigField(
             "String",

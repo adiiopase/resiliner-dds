@@ -1,14 +1,14 @@
 import { NextRequest, NextResponse } from "next/server";
 import Stripe from "stripe";
-import { getAuthenticatedUser } from "@/lib/supabaseServer";
+import { getAuthenticatedUser } from "@/lib/ddsServer";
 
 export const dynamic = "force-dynamic";
 
 export async function POST(req: NextRequest) {
   try {
-    const { user, client: supabase } = await getAuthenticatedUser(req);
+    const { user, client: ddsClient } = await getAuthenticatedUser(req);
 
-    if (!user || !supabase) {
+    if (!user || !ddsClient) {
       return NextResponse.json(
         { error: "Non autorisé", message: "Veuillez vous connecter pour valider la facturation du scan." },
         { status: 401 }
@@ -37,26 +37,31 @@ export async function POST(req: NextRequest) {
 
     if (paymentMethod === "license") {
       // 1. Verify license in user_licenses
-      let query = supabase.from("user_licenses").select("*");
-
-      if (licenseId) {
-        query = query.eq("id", licenseId);
-      } else if (licenseNumber) {
-        query = query.or(
-          `license_number.ilike.${licenseNumber.trim()},id.eq.${
-            licenseNumber.length === 36 ? licenseNumber : "00000000-0000-0000-0000-000000000000"
-          }`
-        );
-      } else {
-        query = query
-          .eq("user_id", user.id)
-          .eq("status", "active")
-          .gte("valid_until", new Date().toISOString())
-          .order("valid_until", { ascending: false });
+      const { data: licenses, error: licenseError } = await ddsClient
+        .from("user_licenses")
+        .select("*")
+        .eq("status", "active")
+        .order("valid_until", { ascending: false });
+      if (licenseError) {
+        return NextResponse.json({ error: "Impossible de vérifier la licence." }, { status: 502 });
       }
 
-      const { data: matchedLic } = await query;
-      const foundLicense = matchedLic && matchedLic.length > 0 ? matchedLic[0] : null;
+      const cleanLicenseNumber = licenseNumber.trim().toLowerCase();
+      const matchedLic = (licenses || []).filter((license: {
+        id: string;
+        license_number?: string | null;
+        user_id: string;
+      }) => {
+        if (licenseId) return license.id === licenseId;
+        if (cleanLicenseNumber) {
+          return (
+            license.id.toLowerCase() === cleanLicenseNumber ||
+            license.license_number?.toLowerCase() === cleanLicenseNumber
+          );
+        }
+        return license.user_id === user.id;
+      });
+      const foundLicense = matchedLic[0] || null;
 
       if (
         !foundLicense ||
@@ -150,7 +155,7 @@ export async function POST(req: NextRequest) {
     }
 
     // 3. If License payment -> Immediate confirmation and paid invoice creation
-    const { data: invoice, error: invError } = await supabase
+    const { data: invoice, error: invError } = await ddsClient
       .from("invoices")
       .insert({
         user_id: user.id,

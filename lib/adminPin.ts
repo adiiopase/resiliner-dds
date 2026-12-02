@@ -4,7 +4,7 @@ export const ADMIN_PIN_COOKIE = "dds_admin_pin_session";
 const sessionDurationSeconds = 4 * 60 * 60;
 
 function getSessionSecret() {
-  return process.env.ADMIN_PIN_SESSION_SECRET || process.env.SUPABASE_SERVICE_ROLE_KEY;
+  return process.env.ADMIN_PIN_SESSION_SECRET;
 }
 
 export function verifyConfiguredAdminPin(candidate: string) {

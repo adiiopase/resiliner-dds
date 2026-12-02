@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import { usePathname } from "next/navigation";
 import Link from "next/link";
-import { supabase } from "@/lib/supabaseClient";
+import { ddsClient } from "@/lib/ddsClient";
 
 export default function UserNavigation() {
   const [isManager, setIsManager] = useState(false);
@@ -11,7 +11,7 @@ export default function UserNavigation() {
 
   useEffect(() => {
     async function loadRole() {
-      const { data } = await supabase.auth.getUser();
+      const { data } = await ddsClient.auth.getUser();
       const email = data.user?.email?.toLowerCase();
       setIsManager(Boolean(
         data.user &&

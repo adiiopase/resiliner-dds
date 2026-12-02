@@ -1,14 +1,14 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { supabase } from "@/lib/supabaseClient";
+import { ddsClient } from "@/lib/ddsClient";
 
 export default function UserNavigation() {
   const [isManager, setIsManager] = useState(false);
 
   useEffect(() => {
     async function loadRole() {
-      const { data } = await supabase.auth.getUser();
+      const { data } = await ddsClient.auth.getUser();
       setIsManager(data.user?.app_metadata?.role === "manager");
     }
 

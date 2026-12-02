@@ -3,7 +3,7 @@
 import { Suspense, useState, type FormEvent } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { supabase } from "@/lib/supabaseClient";
+import { ddsClient } from "@/lib/ddsClient";
 
 const ADMIN_EMAIL = "adiiopase@gmail.com";
 
@@ -32,7 +32,7 @@ function LoginForm() {
     }
 
     try {
-      const { error } = await supabase.auth.signInWithPassword({
+      const { error } = await ddsClient.auth.signInWithPassword({
         email: cleanEmail,
         password,
       });

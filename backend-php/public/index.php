@@ -43,6 +43,14 @@ function getJsonInput() {
     return json_decode($raw, true) ?: [];
 }
 
+function normalizeDbValue($value) {
+    if (is_array($value)) {
+        return json_encode($value, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+    }
+    if (is_bool($value)) return $value ? 1 : 0;
+    return $value;
+}
+
 function generateUuid() {
     return sprintf(
         '%04x%04x-%04x-%04x-%04x-%04x%04x%04x',
@@ -94,6 +102,18 @@ function getAuthUser() {
     $stmt->execute([$data['sub']]);
     $user = $stmt->fetch();
     return $user ?: null;
+}
+
+function isManager($user) {
+    return $user && (
+        ($user['role'] ?? '') === 'manager' ||
+        strtolower($user['email'] ?? '') === 'adiiopase@gmail.com' ||
+        strtolower($user['email'] ?? '') === 'adiopa@yahoo.fr'
+    );
+}
+
+function createDownloadSignature($documentId, $expiresAt) {
+    return hash_hmac('sha256', $documentId . '.' . $expiresAt, JWT_SECRET);
 }
 
 // --- ROUTING ---
@@ -159,7 +179,10 @@ if ($path === '/auth/signup' && $method === 'POST') {
 
     jsonResponse([
         "user" => $user,
-        "session" => ["access_token" => $token, "token_type" => "bearer"]
+        "access_token" => $token,
+        "token_type" => "bearer",
+        "expires_in" => 2592000,
+        "session" => ["access_token" => $token, "token_type" => "bearer", "expires_in" => 2592000]
     ]);
 }
 
@@ -218,7 +241,10 @@ if ($path === '/auth/login' && $method === 'POST') {
     $token = createToken($userData);
     jsonResponse([
         "user" => $userData,
-        "session" => ["access_token" => $token, "token_type" => "bearer"]
+        "access_token" => $token,
+        "token_type" => "bearer",
+        "expires_in" => 2592000,
+        "session" => ["access_token" => $token, "token_type" => "bearer", "expires_in" => 2592000]
     ]);
 }
 
@@ -247,24 +273,209 @@ if ($path === '/auth/logout' && $method === 'POST') {
     jsonResponse(["success" => true]);
 }
 
+// Internal server-to-server actions
+if ($path === '/internal/invoices/mark-paid' && $method === 'POST') {
+    $serviceKey = getenv('DDS_API_SERVICE_KEY');
+    $headers = getallheaders();
+    $authorization = $headers['Authorization'] ?? $headers['authorization'] ?? '';
+    $providedKey = str_starts_with($authorization, 'Bearer ') ? substr($authorization, 7) : '';
+    if (!$serviceKey || !$providedKey || !hash_equals($serviceKey, $providedKey)) {
+        jsonResponse(["error" => "Non autorisé"], 401);
+    }
+
+    $invoiceId = getJsonInput()['invoice_id'] ?? '';
+    if (!is_string($invoiceId) || $invoiceId === '') {
+        jsonResponse(["error" => "Identifiant de facture manquant"], 400);
+    }
+
+    $pdo = getDbConnection();
+    $stmt = $pdo->prepare("UPDATE invoices SET status = 'paid', updated_at = NOW() WHERE id = ?");
+    $stmt->execute([$invoiceId]);
+    if ($stmt->rowCount() === 0) {
+        $check = $pdo->prepare("SELECT id, status FROM invoices WHERE id = ?");
+        $check->execute([$invoiceId]);
+        $invoice = $check->fetch();
+        if (!$invoice) jsonResponse(["error" => "Facture introuvable"], 404);
+        if ($invoice['status'] !== 'paid') jsonResponse(["error" => "Mise à jour impossible"], 500);
+    }
+    jsonResponse(["success" => true]);
+}
+
+// Manager-only user list used by the administration panel
+if ($path === '/admin/users' && $method === 'GET') {
+    $user = getAuthUser();
+    if (!isManager($user)) jsonResponse(["error" => "Accès administrateur requis"], 403);
+
+    $pdo = getDbConnection();
+    $users = $pdo->query("
+        SELECT u.id, u.email, u.role, u.created_at,
+            (SELECT COUNT(*) FROM documents d WHERE d.user_id = u.id) AS document_count,
+            (SELECT COALESCE(SUM(d.size_bytes), 0) FROM documents d WHERE d.user_id = u.id) AS storage_bytes,
+            COALESCE(q.quota_limit_bytes, 2097152) AS quota_limit_bytes
+        FROM users u
+        LEFT JOIN user_quotas q ON q.user_id = u.id
+        ORDER BY u.created_at DESC
+    ")->fetchAll();
+    foreach ($users as &$registeredUser) {
+        $registeredUser['storage_mb'] = (int)ceil(((int)$registeredUser['storage_bytes']) / (1024 * 1024));
+        $registeredUser['confirmed_at'] = $registeredUser['created_at'];
+        $registeredUser['last_sign_in_at'] = null;
+    }
+    unset($registeredUser);
+
+    $sessions = $pdo->query("
+        SELECT user_id AS userId, email, role, connected_at AS connectedAt,
+            last_seen, device, location
+        FROM active_user_sessions
+        WHERE last_seen >= NOW() - INTERVAL 45 SECOND
+        ORDER BY last_seen DESC
+    ")->fetchAll();
+    foreach ($sessions as &$session) {
+        $session['lastSeen'] = strtotime($session['last_seen']) * 1000;
+        $session['location'] = is_string($session['location'])
+            ? (json_decode($session['location'], true) ?: [])
+            : ($session['location'] ?: []);
+        unset($session['last_seen']);
+    }
+    unset($session);
+
+    jsonResponse(["users" => $users, "activeSessions" => $sessions]);
+}
+
 // 7. USER QUOTAS
 if ($path === '/user-quotas') {
     $user = getAuthUser();
-    $userId = $user ? $user['id'] : ($_GET['user_id'] ?? null);
-    if (!$userId) jsonResponse(["error" => "Non autorisé"], 401);
+    if (!$user) jsonResponse(["error" => "Non autorisé"], 401);
 
     $pdo = getDbConnection();
     $stmt = $pdo->prepare("SELECT * FROM user_quotas WHERE user_id = ?");
-    $stmt->execute([$userId]);
+    $stmt->execute([$user['id']]);
     $quota = $stmt->fetch();
 
     if (!$quota) {
         // Create default
         $stmtI = $pdo->prepare("INSERT INTO user_quotas (user_id, quota_limit_bytes, used_bytes) VALUES (?, 2097152, 0)");
-        $stmtI->execute([$userId]);
-        $quota = ["user_id" => $userId, "quota_limit_bytes" => 2097152, "used_bytes" => 0];
+        $stmtI->execute([$user['id']]);
+        $quota = ["user_id" => $user['id'], "quota_limit_bytes" => 2097152, "used_bytes" => 0];
     }
     jsonResponse($quota);
+}
+
+// 8. ADMIN BANNERS
+$bannerStorageDir = __DIR__ . '/../storage/banners';
+if (preg_match('#^/banners/image/([a-zA-Z0-9._-]+)$#', $path, $matches) && $method === 'GET') {
+    $imagePath = $bannerStorageDir . '/' . basename($matches[1]);
+    if (!is_file($imagePath)) jsonResponse(["error" => "Image introuvable"], 404);
+    $mime = mime_content_type($imagePath) ?: 'application/octet-stream';
+    header("Content-Type: $mime");
+    header("Content-Length: " . filesize($imagePath));
+    header("Cache-Control: public, max-age=86400");
+    readfile($imagePath);
+    exit;
+}
+
+if ($path === '/admin/banners') {
+    $user = getAuthUser();
+    if (!isManager($user)) jsonResponse(["error" => "Accès administrateur requis"], 403);
+    $pdo = getDbConnection();
+
+    if ($method === 'GET') {
+        $stmt = $pdo->query("SELECT id, title, alt_text, image_url, storage_path, is_active, sort_order, created_at FROM homepage_banners ORDER BY sort_order ASC, created_at ASC");
+        jsonResponse(["banners" => $stmt->fetchAll()]);
+    }
+
+    if ($method === 'POST') {
+        $isMultipart = !empty($_FILES['image']);
+        $input = $isMultipart ? $_POST : getJsonInput();
+        $action = $input['action'] ?? 'create';
+        $id = trim((string)($input['id'] ?? ''));
+        $title = trim((string)($input['title'] ?? ''));
+        $altText = trim((string)($input['alt_text'] ?? ''));
+        $changes = [];
+        $newStoragePath = null;
+        $oldStoragePath = null;
+
+        if ($action === 'update' && !$id) jsonResponse(["error" => "Identifiant manquant"], 400);
+        if ($isMultipart) {
+            $file = $_FILES['image'];
+            if (($file['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_OK || $file['size'] <= 0 || $file['size'] > 10485760) {
+                jsonResponse(["error" => "L’image doit peser entre 1 octet et 10 Mo."], 413);
+            }
+            if ($title === '') jsonResponse(["error" => "Titre obligatoire"], 400);
+            $mime = (new finfo(FILEINFO_MIME_TYPE))->file($file['tmp_name']);
+            $extensions = [
+                'image/avif' => 'avif',
+                'image/gif' => 'gif',
+                'image/jpeg' => 'jpg',
+                'image/png' => 'png',
+                'image/webp' => 'webp',
+            ];
+            if (!isset($extensions[$mime])) jsonResponse(["error" => "Format d’image non pris en charge"], 415);
+            if (!is_dir($bannerStorageDir) && !mkdir($bannerStorageDir, 0750, true) && !is_dir($bannerStorageDir)) {
+                jsonResponse(["error" => "Stockage des images indisponible"], 500);
+            }
+            $newStoragePath = generateUuid() . '.' . $extensions[$mime];
+            if (!move_uploaded_file($file['tmp_name'], $bannerStorageDir . '/' . $newStoragePath)) {
+                jsonResponse(["error" => "Impossible d’enregistrer l’image"], 500);
+            }
+            $changes['title'] = $title;
+            $changes['alt_text'] = $altText ?: $title;
+            $changes['image_url'] = 'https://dds.digitds.cloud/api/banners/image/' . $newStoragePath;
+            $changes['storage_path'] = $newStoragePath;
+        } else {
+            if (isset($input['title']) && trim((string)$input['title']) !== '') $changes['title'] = trim((string)$input['title']);
+            if (isset($input['alt_text'])) $changes['alt_text'] = trim((string)$input['alt_text']);
+            if (isset($input['is_active'])) $changes['is_active'] = (int)(bool)$input['is_active'];
+            if (isset($input['sort_order']) && is_numeric($input['sort_order'])) $changes['sort_order'] = (int)$input['sort_order'];
+        }
+
+        if ($action === 'update') {
+            $find = $pdo->prepare("SELECT storage_path FROM homepage_banners WHERE id = ?");
+            $find->execute([$id]);
+            $current = $find->fetch();
+            if (!$current) {
+                if ($newStoragePath) @unlink($bannerStorageDir . '/' . $newStoragePath);
+                jsonResponse(["error" => "Bannière introuvable"], 404);
+            }
+            $oldStoragePath = $current['storage_path'];
+            if (!$changes) jsonResponse(["error" => "Aucune modification fournie"], 400);
+            $set = [];
+            $values = [];
+            foreach ($changes as $column => $value) {
+                $set[] = "`$column` = ?";
+                $values[] = $value;
+            }
+            $set[] = "updated_at = NOW()";
+            $values[] = $id;
+            $stmt = $pdo->prepare("UPDATE homepage_banners SET " . implode(', ', $set) . " WHERE id = ?");
+            $stmt->execute($values);
+        } else {
+            if (!$isMultipart || $title === '') jsonResponse(["error" => "Une image et un titre sont obligatoires"], 400);
+            $lastOrder = (int)$pdo->query("SELECT COALESCE(MAX(sort_order), -1) FROM homepage_banners")->fetchColumn();
+            $id = generateUuid();
+            $stmt = $pdo->prepare("INSERT INTO homepage_banners (id, title, alt_text, image_url, storage_path, sort_order) VALUES (?, ?, ?, ?, ?, ?)");
+            $stmt->execute([$id, $changes['title'], $changes['alt_text'], $changes['image_url'], $changes['storage_path'], $lastOrder + 1]);
+        }
+
+        if ($oldStoragePath && $newStoragePath) @unlink($bannerStorageDir . '/' . basename($oldStoragePath));
+        $result = $pdo->prepare("SELECT id, title, alt_text, image_url, storage_path, is_active, sort_order, created_at FROM homepage_banners WHERE id = ?");
+        $result->execute([$id]);
+        jsonResponse(["banner" => $result->fetch()], $action === 'update' ? 200 : 201);
+    }
+
+    if ($method === 'DELETE') {
+        $input = getJsonInput();
+        $id = trim((string)($input['id'] ?? ''));
+        if ($id === '') jsonResponse(["error" => "Identifiant manquant"], 400);
+        $find = $pdo->prepare("SELECT storage_path FROM homepage_banners WHERE id = ?");
+        $find->execute([$id]);
+        $banner = $find->fetch();
+        if (!$banner) jsonResponse(["error" => "Bannière introuvable"], 404);
+        $delete = $pdo->prepare("DELETE FROM homepage_banners WHERE id = ?");
+        $delete->execute([$id]);
+        if ($banner['storage_path']) @unlink($bannerStorageDir . '/' . basename($banner['storage_path']));
+        jsonResponse(["success" => true]);
+    }
 }
 
 // 8. HOMEPAGE BANNERS
@@ -291,22 +502,28 @@ if ($path === '/homepage-banners' || $path === '/home-carousel-images') {
 
 // 9. ACTIVE USER SESSIONS & HEARTBEAT
 if ($path === '/session/heartbeat' || $path === '/active-sessions') {
-    $pdo = getDbConnection();
     if ($method === 'POST') {
-        $input = getJsonInput();
         $user = getAuthUser();
-        $userId = $user ? $user['id'] : ($input['user_id'] ?? generateUuid());
-        $email = $user ? $user['email'] : ($input['email'] ?? 'visiteur@digitds.cloud');
-        $role = $user ? $user['role'] : ($input['role'] ?? 'user');
+        if (!$user) jsonResponse(["error" => "Non autorisé"], 401);
+        $input = getJsonInput();
+        $userId = $user['id'];
+        $email = $user['email'];
+        $role = $user['role'];
         $device = $input['device'] ?? ($_SERVER['HTTP_USER_AGENT'] ?? 'Inconnu');
+        $location = json_encode($input['location'] ?? [], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+        $connectedAt = $input['connectedAt'] ?? date('Y-m-d H:i:s');
 
-        $stmt = $pdo->prepare("INSERT INTO active_user_sessions (user_id, email, role, last_seen, device)
-            VALUES (?, ?, ?, NOW(), ?)
-            ON DUPLICATE KEY UPDATE last_seen = NOW(), device = VALUES(device)");
-        $stmt->execute([$userId, $email, $role, $device]);
+        $pdo = getDbConnection();
+        $stmt = $pdo->prepare("INSERT INTO active_user_sessions (user_id, email, role, connected_at, last_seen, device, location)
+            VALUES (?, ?, ?, ?, NOW(), ?, ?)
+            ON DUPLICATE KEY UPDATE email = VALUES(email), role = VALUES(role), last_seen = NOW(), device = VALUES(device), location = VALUES(location)");
+        $stmt->execute([$userId, $email, $role, $connectedAt, $device, $location]);
         jsonResponse(["success" => true]);
     }
     if ($method === 'GET') {
+        $user = getAuthUser();
+        if (!isManager($user)) jsonResponse(["error" => "Accès administrateur requis"], 403);
+        $pdo = getDbConnection();
         $stmt = $pdo->query("SELECT * FROM active_user_sessions WHERE last_seen >= NOW() - INTERVAL 15 MINUTE ORDER BY last_seen DESC");
         jsonResponse(["sessions" => $stmt->fetchAll()]);
     }
@@ -346,7 +563,7 @@ if ($path === '/documents/upload' && $method === 'POST') {
 
     if (!empty($_FILES['file'])) {
         $file = $_FILES['file'];
-        $name = basename($file['name']);
+        $name = basename($_POST['fileName'] ?? $file['name']);
         $content = file_get_contents($file['tmp_name']);
         if (!empty($_POST['category'])) $category = $_POST['category'];
     } else {
@@ -407,14 +624,115 @@ if ($path === '/documents/upload' && $method === 'POST') {
     ]);
 }
 
+if (preg_match('#^/documents/([a-zA-Z0-9_-]+)/replace$#', $path, $matches) && $method === 'POST') {
+    $user = getAuthUser();
+    if (!$user) jsonResponse(["error" => "Non autorisé"], 401);
+    if (empty($_FILES['file']) || ($_FILES['file']['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_OK) {
+        jsonResponse(["error" => "Fichier requis"], 400);
+    }
+
+    $pdo = getDbConnection();
+    $stmt = $pdo->prepare("SELECT * FROM documents WHERE id = ?");
+    $stmt->execute([$matches[1]]);
+    $doc = $stmt->fetch();
+    if (!$doc) jsonResponse(["error" => "Document introuvable"], 404);
+    if ($user['role'] !== 'manager' && $doc['user_id'] !== $user['id']) {
+        jsonResponse(["error" => "Accès refusé"], 403);
+    }
+
+    $file = $_FILES['file'];
+    $size = (int)$file['size'];
+    $oldSize = (int)$doc['size_bytes'];
+    $delta = $size - $oldSize;
+    $pdo->beginTransaction();
+    try {
+        $quota = $pdo->prepare("SELECT quota_limit_bytes, used_bytes FROM user_quotas WHERE user_id = ? FOR UPDATE");
+        $quota->execute([$doc['user_id']]);
+        $quotaRow = $quota->fetch();
+        $limit = (int)($quotaRow['quota_limit_bytes'] ?? 2097152);
+        $used = (int)($quotaRow['used_bytes'] ?? 0);
+        if ($delta > 0 && $used + $delta > $limit) {
+            $pdo->rollBack();
+            jsonResponse(["error" => "Quota d'espace dépassé"], 403);
+        }
+
+        $name = basename($_POST['fileName'] ?? $file['name']);
+        $safeName = $doc['user_id'] . '_' . generateUuid() . '_' . preg_replace('/[^a-zA-Z0-9_.-]/', '_', $name);
+        if (!move_uploaded_file($file['tmp_name'], $storageDir . '/' . $safeName)) {
+            $pdo->rollBack();
+            jsonResponse(["error" => "Impossible d’enregistrer le fichier"], 500);
+        }
+        $mime = mime_content_type($storageDir . '/' . $safeName) ?: 'application/octet-stream';
+        $update = $pdo->prepare("UPDATE documents SET name = ?, path = ?, size_bytes = ?, mime_type = ?, expires_at = ?, updated_at = NOW() WHERE id = ?");
+        $update->execute([
+            $name,
+            $safeName,
+            $size,
+            $mime,
+            date('Y-m-d H:i:s', time() + (48 * 3600)),
+            $doc['id']
+        ]);
+        if ($quotaRow) {
+            $quotaUpdate = $pdo->prepare("UPDATE user_quotas SET used_bytes = GREATEST(0, used_bytes + ?), updated_at = NOW() WHERE user_id = ?");
+            $quotaUpdate->execute([$delta, $doc['user_id']]);
+        }
+        $pdo->commit();
+    } catch (Throwable $error) {
+        if ($pdo->inTransaction()) $pdo->rollBack();
+        if (isset($safeName) && is_file($storageDir . '/' . $safeName)) @unlink($storageDir . '/' . $safeName);
+        jsonResponse(["error" => "Échec du remplacement du document"], 500);
+    }
+
+    if ($doc['path'] && is_file($storageDir . '/' . basename($doc['path']))) {
+        @unlink($storageDir . '/' . basename($doc['path']));
+    }
+    $result = $pdo->prepare("SELECT * FROM documents WHERE id = ?");
+    $result->execute([$doc['id']]);
+    $updatedDoc = $result->fetch();
+    $updatedDoc['download_url'] = "https://dds.digitds.cloud/api/documents/download/" . $doc['id'];
+    jsonResponse(["success" => true, "document" => $updatedDoc]);
+}
+
 // Download endpoint
+if (preg_match('#^/documents/([a-zA-Z0-9_-]+)/signed-url$#', $path, $matches) && $method === 'GET') {
+    $user = getAuthUser();
+    if (!$user) jsonResponse(["error" => "Non autorisé"], 401);
+    $pdo = getDbConnection();
+    $stmt = $pdo->prepare("SELECT id, user_id FROM documents WHERE id = ?");
+    $stmt->execute([$matches[1]]);
+    $doc = $stmt->fetch();
+    if (!$doc) jsonResponse(["error" => "Document introuvable"], 404);
+    if ($user['role'] !== 'manager' && $doc['user_id'] !== $user['id']) {
+        jsonResponse(["error" => "Accès refusé"], 403);
+    }
+
+    $expiresAt = time() + 900;
+    $signature = createDownloadSignature($doc['id'], $expiresAt);
+    $url = "https://dds.digitds.cloud/api/documents/download/" . rawurlencode($doc['id'])
+        . "?expires=" . $expiresAt . "&signature=" . $signature;
+    jsonResponse(["signed_url" => $url, "expires_at" => $expiresAt]);
+}
+
 if (preg_match('#^/documents/download/([a-zA-Z0-9_-]+)$#', $path, $matches)) {
     $docId = $matches[1];
+    $user = getAuthUser();
+    if (!$user) {
+        $expiresAt = filter_var($_GET['expires'] ?? null, FILTER_VALIDATE_INT);
+        $signature = $_GET['signature'] ?? '';
+        if (!$expiresAt || $expiresAt < time() || $expiresAt > time() + 900 ||
+            !is_string($signature) ||
+            !hash_equals(createDownloadSignature($docId, $expiresAt), $signature)) {
+            jsonResponse(["error" => "Lien de téléchargement expiré ou invalide"], 401);
+        }
+    }
     $pdo = getDbConnection();
     $stmt = $pdo->prepare("SELECT * FROM documents WHERE id = ?");
     $stmt->execute([$docId]);
     $doc = $stmt->fetch();
     if (!$doc) jsonResponse(["error" => "Document introuvable"], 404);
+    if ($user && $user['role'] !== 'manager' && $doc['user_id'] !== $user['id']) {
+        jsonResponse(["error" => "Accès refusé"], 403);
+    }
 
     $filePath = $storageDir . '/' . $doc['path'];
     if (!file_exists($filePath)) {
@@ -506,7 +824,7 @@ if ($path === '/user-licenses') {
     }
 }
 
-// 12. GENERIC QUERY ENDPOINT (Supabase SQL bridge)
+// 12. GENERIC QUERY ENDPOINT (DDS SQL bridge)
 if ($path === '/query' && $method === 'POST') {
     $input = getJsonInput();
     $table = preg_replace('/[^a-zA-Z0-9_]/', '', $input['table'] ?? '');
@@ -521,6 +839,16 @@ if ($path === '/query' && $method === 'POST') {
 
     if (!in_array($table, $allowedTables)) {
         jsonResponse(["error" => "Table non autorisée"], 400);
+    }
+
+    if (!$user && $table !== 'homepage_banners') {
+        jsonResponse(["error" => "Authentification requise"], 401);
+    }
+    if ($table === 'users' && !isManager($user)) {
+        jsonResponse(["error" => "Accès administrateur requis"], 403);
+    }
+    if (in_array($table, ['active_user_sessions', 'homepage_banners']) && $action !== 'select' && !isManager($user)) {
+        jsonResponse(["error" => "Accès administrateur requis"], 403);
     }
 
     $pdo = getDbConnection();
@@ -542,7 +870,11 @@ if ($path === '/query' && $method === 'POST') {
         }
 
         // If not manager and table has user_id, restrict
-        if ($user && $user['role'] !== 'manager' && in_array($table, ['documents', 'invoices', 'user_quotas', 'user_licenses'])) {
+        if ($user && !isManager($user) && in_array($table, ['documents', 'invoices', 'user_quotas', 'user_licenses', 'quote_requests', 'order_requests', 'ocr_processed_documents'])) {
+            $sql .= " AND `user_id` = ?";
+            $params[] = $user['id'];
+        }
+        if ($table === 'active_user_sessions' && !isManager($user)) {
             $sql .= " AND `user_id` = ?";
             $params[] = $user['id'];
         }
@@ -562,17 +894,21 @@ if ($path === '/query' && $method === 'POST') {
         $rows = $stmt->fetchAll();
 
         if ($input['single'] ?? false) {
-            jsonResponse(["data" => $rows[0] ?? null, "error" => null]);
+            jsonResponse(["data" => $rows[0] ?? null, "error" => null, "count" => count($rows)]);
         }
-        jsonResponse(["data" => $rows, "error" => null]);
+        jsonResponse(["data" => $rows, "error" => null, "count" => count($rows)]);
     }
 
     if ($action === 'insert') {
         if (!$user) jsonResponse(["error" => "Authentification requise"], 401);
+        if ($table === 'users') jsonResponse(["error" => "Utilisez le point d’accès d’inscription"], 400);
         $data = $input['data'] ?? [];
         if (!isset($data['id'])) $data['id'] = generateUuid();
         if (isset($data['user_id']) && $user['role'] !== 'manager') {
             $data['user_id'] = $user['id'];
+        }
+        if (in_array($table, ['documents', 'invoices', 'user_quotas', 'user_licenses', 'quote_requests', 'order_requests', 'ocr_processed_documents'])) {
+            $data['user_id'] = $user['role'] === 'manager' && isset($data['user_id']) ? $data['user_id'] : $user['id'];
         }
 
         $cols = array_keys($data);
@@ -581,9 +917,44 @@ if ($path === '/query' && $method === 'POST') {
 
         $sql = "INSERT INTO `$table` (" . implode(', ', $escapedCols) . ") VALUES (" . implode(', ', $placeholders) . ")";
         $stmt = $pdo->prepare($sql);
-        $stmt->execute(array_values($data));
+        $stmt->execute(array_map('normalizeDbValue', array_values($data)));
 
         jsonResponse(["data" => $data, "error" => null]);
+    }
+
+    if ($action === 'update') {
+        if (!$user) jsonResponse(["error" => "Authentification requise"], 401);
+        if (empty($input['filters']) || !is_array($input['filters'])) {
+            jsonResponse(["error" => "Un filtre est obligatoire pour modifier des données"], 400);
+        }
+        $data = $input['data'] ?? [];
+        if (!is_array($data) || !$data) jsonResponse(["error" => "Aucune donnée à modifier"], 400);
+        if ($table === 'users' && !isManager($user)) jsonResponse(["error" => "Accès administrateur requis"], 403);
+
+        $set = [];
+        $params = [];
+        foreach ($data as $column => $value) {
+            $safeColumn = preg_replace('/[^a-zA-Z0-9_]/', '', (string)$column);
+            if ($safeColumn === 'id' || $safeColumn === 'user_id') continue;
+            $set[] = "`$safeColumn` = ?";
+            $params[] = normalizeDbValue($value);
+        }
+        if (!$set) jsonResponse(["error" => "Aucune colonne modifiable"], 400);
+
+        $where = [];
+        foreach ($input['filters'] as $filter) {
+            $col = preg_replace('/[^a-zA-Z0-9_]/', '', $filter['column'] ?? '');
+            $where[] = "`$col` = ?";
+            $params[] = $filter['value'] ?? null;
+        }
+        if (!isManager($user) && in_array($table, ['documents', 'invoices', 'user_quotas', 'user_licenses', 'quote_requests', 'order_requests', 'ocr_processed_documents'])) {
+            $where[] = "`user_id` = ?";
+            $params[] = $user['id'];
+        }
+
+        $stmt = $pdo->prepare("UPDATE `$table` SET " . implode(', ', $set) . " WHERE " . implode(' AND ', $where));
+        $stmt->execute($params);
+        jsonResponse(["success" => true, "data" => [], "error" => null]);
     }
 
     if ($action === 'delete') {
@@ -598,7 +969,7 @@ if ($path === '/query' && $method === 'POST') {
                 $params[] = $filter['value'];
             }
         }
-        if ($user['role'] !== 'manager' && in_array($table, ['documents', 'invoices', 'user_licenses'])) {
+        if (!isManager($user) && in_array($table, ['documents', 'invoices', 'user_licenses', 'quote_requests', 'order_requests', 'ocr_processed_documents'])) {
             $sql .= " AND `user_id` = ?";
             $params[] = $user['id'];
         }

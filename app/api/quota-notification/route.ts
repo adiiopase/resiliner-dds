@@ -1,43 +1,36 @@
-import { createServerClient } from "@supabase/ssr";
-import { Resend } from "resend";
 import { NextResponse, type NextRequest } from "next/server";
+import nodemailer from "nodemailer";
+import { getAuthenticatedUser } from "@/lib/ddsServer";
 
 export async function POST(request: NextRequest) {
-  const response = NextResponse.json({ sent: false });
-  const supabase = createServerClient(
-    process.env.NEXT_PUBLIC_SUPABASE_URL!,
-    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
-    {
-      cookies: {
-        getAll: () => request.cookies.getAll(),
-        setAll: (cookies) =>
-          cookies.forEach(({ name, value, options }) =>
-            response.cookies.set(name, value, options)
-          ),
-      },
-    }
-  );
-
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
+  const { user } = await getAuthenticatedUser(request);
 
   if (!user?.email) {
     return NextResponse.json({ error: "Utilisateur non connecté" }, { status: 401 });
   }
 
-  if (!process.env.RESEND_API_KEY) {
+  const host = process.env.SMTP_HOST;
+  const port = Number(process.env.SMTP_PORT || 587);
+  const from = process.env.SMTP_FROM || process.env.SMTP_USER;
+  if (!host || !from || !process.env.SMTP_USER || !process.env.SMTP_PASSWORD) {
     return NextResponse.json(
-      { sent: false, error: "RESEND_API_KEY non configuré dans .env.local" },
+      { sent: false, error: "Configuration SMTP incomplète." },
       { status: 503 }
     );
   }
 
   try {
-    const resend = new Resend(process.env.RESEND_API_KEY);
-
-    await resend.emails.send({
-      from: process.env.RESEND_FROM || "onboarding@resend.dev",
+    const transporter = nodemailer.createTransport({
+      host,
+      port,
+      secure: process.env.SMTP_SECURE === "true",
+      auth: {
+        user: process.env.SMTP_USER,
+        pass: process.env.SMTP_PASSWORD,
+      },
+    });
+    await transporter.sendMail({
+      from,
       to: user.email,
       subject: "Votre quota Digital Docs Solutions est atteint",
       text: "Votre quota de stockage est atteint. Aucun nouvel upload ne sera accepté pendant la période de blocage prévue.",
@@ -46,6 +39,6 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ sent: true });
   } catch (error) {
     console.error("Erreur envoi notification quota", error);
-    return NextResponse.json({ sent: false, error: "Erreur envoi email" }, { status: 500 });
+    return NextResponse.json({ sent: false, error: "Erreur d’envoi de l’e-mail." }, { status: 500 });
   }
 }

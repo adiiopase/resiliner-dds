@@ -10,7 +10,7 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONObject
 import java.util.concurrent.TimeUnit
 
-class SupabaseAuthRepository {
+class DdsAuthRepository {
     private val client = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(20, TimeUnit.SECONDS)
@@ -29,8 +29,7 @@ class SupabaseAuthRepository {
                     .toRequestBody("application/json".toMediaType())
 
                 val request = Request.Builder()
-                    .url("${BuildConfig.API_BASE_URL}/auth/v1/token?grant_type=password")
-                    .addHeader("apikey", BuildConfig.SUPABASE_ANON_KEY)
+                    .url("${BuildConfig.API_BASE_URL}/auth/login")
                     .post(requestBody)
                     .build()
 
@@ -57,36 +56,4 @@ class SupabaseAuthRepository {
         }.start()
     }
 
-    fun refreshSession(refreshToken: String, callback: (Result<AuthResponse>) -> Unit) {
-        Thread {
-            try {
-                val requestBody = org.json.JSONObject()
-                    .put("refresh_token", refreshToken)
-                    .toString()
-                    .toRequestBody("application/json".toMediaType())
-                val request = Request.Builder()
-                    .url("${BuildConfig.API_BASE_URL}/auth/v1/token?grant_type=refresh_token")
-                    .addHeader("apikey", BuildConfig.SUPABASE_ANON_KEY)
-                    .post(requestBody)
-                    .build()
-
-                client.newCall(request).execute().use { response ->
-                    val rawBody = response.body?.string() ?: ""
-                    if (!response.isSuccessful) {
-                        val error = gson.fromJson(rawBody, AuthErrorResponse::class.java)
-                        callback(Result.failure(Exception(error.errorDescription ?: error.error ?: "Session expirée")))
-                        return@Thread
-                    }
-                    val authResponse = gson.fromJson(rawBody, AuthResponse::class.java)
-                    if (authResponse.accessToken.isNullOrBlank()) {
-                        callback(Result.failure(Exception("Réponse de renouvellement invalide.")))
-                    } else {
-                        callback(Result.success(authResponse))
-                    }
-                }
-            } catch (error: Exception) {
-                callback(Result.failure(error))
-            }
-        }.start()
-    }
 }

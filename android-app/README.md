@@ -1,6 +1,6 @@
 # Resiliner DDS Android
 
-Application Android native développée en Kotlin, avec affichage complet de la page d'accueil vitrine DDS, tableau de bord synthétique pour l'utilisateur simple, connexion Supabase et double vérification PIN réservée aux administrateurs.
+Application Android native développée en Kotlin, avec affichage complet de la page d'accueil vitrine DDS, tableau de bord synthétique pour l'utilisateur simple, authentification via l'API PHP DDS et double vérification PIN réservée aux administrateurs.
 
 ## Fonctionnalités
 - **Page d'Accueil Vitrine (`HomeActivity`)** : Présentation complète avec rubriques identiques au site web `digitds.cloud` (Services, Produits, Tarifs 0,10 €/Mo, À propos, Le problème, Notre solution, Secteurs Industrie/Commerce/Administration).

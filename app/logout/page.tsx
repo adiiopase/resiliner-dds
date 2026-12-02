@@ -2,14 +2,14 @@
 
 import { useEffect } from "react";
 import { useRouter } from "next/navigation";
-import { supabase } from "@/lib/supabaseClient";
+import { ddsClient } from "@/lib/ddsClient";
 
 export default function LogoutPage() {
   const router = useRouter();
 
   useEffect(() => {
     async function logout() {
-      await supabase.auth.signOut();
+      await ddsClient.auth.signOut();
       router.push("/login");
     }
 

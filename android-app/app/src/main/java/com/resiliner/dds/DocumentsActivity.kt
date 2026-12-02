@@ -58,15 +58,14 @@ class DocumentsActivity : AppCompatActivity() {
 
     private fun openDocument(position: Int) {
         val document = documents.getOrNull(position) ?: return
-        val path = document.path
         val token = SessionManager(this).getAccessToken()
-        if (path.isNullOrBlank() || token.isNullOrBlank()) {
+        if (token.isNullOrBlank()) {
             statusText.text = "Ce document ne peut pas être ouvert."
             return
         }
 
         statusText.text = "Préparation de l’ouverture..."
-        repository.createSignedUrl(path, token) { result ->
+        repository.createSignedUrl(document.id, token) { result ->
             result.onSuccess { signedUrl ->
                 statusText.text = "${documents.size} document(s)"
                 runCatching {

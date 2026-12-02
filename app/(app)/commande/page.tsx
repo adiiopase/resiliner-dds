@@ -2,7 +2,7 @@
 
 import { Suspense, useEffect, useState, useTransition } from "react";
 import { useSearchParams } from "next/navigation";
-import { supabase } from "@/lib/supabaseClient";
+import { ddsClient } from "@/lib/ddsClient";
 
 import { fetchDynamicProducts, ProductItem, FALLBACK_PRODUCTS } from "@/lib/products";
 
@@ -64,13 +64,13 @@ function BonDeCommandeContent() {
   useEffect(() => {
     async function init() {
       try {
-        // Load dynamic products from Supabase products table
+        // Load dynamic products from the DDS backend
         const loadedProducts = await fetchDynamicProducts();
         if (loadedProducts && loadedProducts.length > 0) {
           setProductsCatalog(loadedProducts);
         }
 
-        const { data: authData } = await supabase.auth.getUser();
+        const { data: authData } = await ddsClient.auth.getUser();
         if (authData.user) {
           setCurrentUser({
             id: authData.user.id,
@@ -121,7 +121,7 @@ function BonDeCommandeContent() {
   async function loadOrders() {
     setLoadingOrders(true);
     try {
-      const { data, error } = await supabase
+      const { data, error } = await ddsClient
         .from("order_requests")
         .select("*")
         .order("created_at", { ascending: false });
@@ -206,7 +206,7 @@ function BonDeCommandeContent() {
         author_confirmed_at: new Date().toISOString(),
       };
 
-      const { data, error } = await supabase
+      const { data, error } = await ddsClient
         .from("order_requests")
         .insert(newOrderData)
         .select()
@@ -241,7 +241,7 @@ function BonDeCommandeContent() {
   // 7. Author Confirm Action (for previously unconfirmed orders)
   const handleConfirmOrder = async (orderId: string) => {
     try {
-      const { error } = await supabase
+      const { error } = await ddsClient
         .from("order_requests")
         .update({
           author_confirmed: true,
@@ -261,7 +261,7 @@ function BonDeCommandeContent() {
   const handleCancelOrder = async (orderId: string) => {
     if (!confirm("Êtes-vous sûr de vouloir annuler ce bon de commande ?")) return;
     try {
-      const { error } = await supabase
+      const { error } = await ddsClient
         .from("order_requests")
         .update({ status: "cancelled" })
         .eq("id", orderId);

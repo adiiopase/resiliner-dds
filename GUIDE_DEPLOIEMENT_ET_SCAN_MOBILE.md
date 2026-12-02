@@ -97,8 +97,8 @@ Pour permettre à un utilisateur connecté de piloter ou d'interagir depuis n'im
 - Une fois déployé sur votre nom de domaine (ex: `https://app.digitaldocs.fr`), l'ensemble des échanges est chiffré par certificat SSL (TLS 1.3).
 - La caméra du smartphone est débloquée et reconnue nativement par iOS Safari et Android Chrome.
 
-### 3. La Synchronisation Temps Réel (Supabase Realtime / WebSockets)
-- Si vous souhaitez qu'une photo prise sur le smartphone s'affiche instantanément sur l'écran du PC sans recharger la page, Supabase Realtime (déjà configuré dans le projet) diffuse l'événement à la session connectée en moins de 100 millisecondes.
+### 3. Synchronisation des documents
+- Les photos et documents mobiles transitent par l'API DDS (PHP/MySQL). Supabase Realtime n'est plus utilisé et aucune diffusion WebSocket n'est configurée.
 
 ---
 
@@ -109,7 +109,7 @@ Pour protéger votre travail, vos algorithmes et la propriété intellectuelle d
 ### Niveau 1 : Masquage & Minification Complète des Codes Sources (Next.js)
 - **Désactivation totale des Source Maps en production** (`productionBrowserSourceMaps: false`) : Aucun fichier source (`.tsx`, `.ts`, `.js` originaux) n'est transmis au navigateur. Seuls des fichiers compilés, minifiés et obfusqués en binaire machine sont délivrés.
 - **Suppression des signatures logicielles** (`poweredByHeader: false`) : Le serveur ne divulgue pas les versions de framework aux robots et scanners d'attaques.
-- **Séparation Serveur / Client** : Les clés API secrètes (Stripe Secret Key, Supabase Service Role), les accès SQL et la logique de facturation s'exécutent **strictement sur le serveur**, jamais dans le navigateur du client.
+- **Séparation Serveur / Client** : Les clés API secrètes (Stripe, DDS), les accès SQL et la logique de facturation s'exécutent **strictement sur le serveur**, jamais dans le navigateur du client.
 
 ### Niveau 2 : Bouclier Navigateur (`SecurityGuard.tsx`)
 - **Désactivation du Clic Droit** (`contextmenu`) : Empêche l'ouverture du menu d'inspection et le clic droit sur toute l'application (sauf dans les champs de saisie pour taper son texte).
@@ -135,7 +135,7 @@ Configurés dans `next.config.ts` :
 
 ## 6. Procédure de Mise en Ligne chez l'Hébergeur (Vercel, VPS, OVH, etc.)
 
-### Option A : Déploiement Cloud Recommandé (Vercel / Supabase) — Le plus rapide
+### Option A : Frontend Vercel et backend DDS sur VPS
 1. **Création du dépôt Git** (GitHub ou GitLab privé).
 2. **Liaison avec Vercel** :
    - Rendez-vous sur [vercel.com](https://vercel.com).
@@ -143,6 +143,7 @@ Configurés dans `next.config.ts` :
    - Vercel détecte automatiquement le framework **Next.js**.
 3. **Configuration des Variables d'Environnement** :
    - Renseignez les variables listées dans la [Section 6](#6-variables-denvironnement-de-production--stripe).
+   - `NEXT_PUBLIC_API_URL` doit pointer vers l'API PHP/MySQL du VPS (par exemple `https://dds.digitds.cloud/api`). Supabase n'est pas requis.
 4. **Attribution de votre Nom de Domaine** :
    - Dans le tableau de bord Vercel > **Settings > Domains**.
    - Ajoutez votre domaine personnalisé (ex: `scan.votredomaine.fr` ou `www.votredomaine.fr`).
@@ -207,15 +208,16 @@ Dans le fichier `.env.production` de votre hébergeur, configurez :
 # URL Publique du site (HTTPS obligatoire en production)
 NEXT_PUBLIC_BASE_URL=https://votredomaine.fr
 
-# Base de Données & Authentification Supabase
-NEXT_PUBLIC_SUPABASE_URL=https://rkpjjwapbjommuhphscx.supabase.co
-NEXT_PUBLIC_SUPABASE_ANON_KEY=sb_publishable_tL_O5hLyhYcfzXlmuPzWFQ_rAsWDIzb
-SUPABASE_SERVICE_ROLE_KEY=votre_cle_secrete_service_role
+# Backend PHP/MySQL sur le VPS
+NEXT_PUBLIC_API_URL=https://dds.digitds.cloud/api
 
 # Paiements Réels Stripe
 NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY=pk_live_...
 STRIPE_SECRET_KEY=sk_live_...
 STRIPE_WEBHOOK_SECRET=whsec_...
+
+# Secret serveur-à-serveur, identique sur Vercel et le VPS
+DDS_API_SERVICE_KEY=à_générer_et_configurer_des_deux_côtés
 ```
 
 > **Conseil Stripe pour la production** :

@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState, useMemo, useCallback } from "react";
-import { supabase } from "@/lib/supabaseClient";
+import { ddsClient } from "@/lib/ddsClient";
 import type { ConnectedUserPresence } from "@/components/PresenceTracker";
 import BannerManagement from "./BannerManagement";
 
@@ -80,8 +80,6 @@ export default function UsersAdminPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
 
-  // Live presence state
-  const [presenceMap, setPresenceMap] = useState<Record<string, ConnectedUserPresence>>({});
   const [now, setNow] = useState<Date>(new Date());
 
   // Database registered users
@@ -103,7 +101,7 @@ export default function UsersAdminPage() {
   const loadRegisteredUsers = useCallback(async (isBackground = false) => {
     if (!isBackground) setRefreshing(true);
     try {
-      const { data: sessionData } = await supabase.auth.getSession();
+      const { data: sessionData } = await ddsClient.auth.getSession();
       const token = sessionData?.session?.access_token;
 
       const res = await fetch("/api/admin/users", {
@@ -178,12 +176,12 @@ export default function UsersAdminPage() {
     return () => clearInterval(pollInterval);
   }, [isManager, loadRegisteredUsers]);
 
-  // Initial load and Realtime Presence listener
+  // Initial load
   useEffect(() => {
     async function init() {
       setLoading(true);
       try {
-        const { data: authData } = await supabase.auth.getUser();
+        const { data: authData } = await ddsClient.auth.getUser();
         const user = authData?.user;
 
         if (!user) {
@@ -210,11 +208,6 @@ export default function UsersAdminPage() {
           return;
         }
 
-        // Check if PresenceTracker already populated presence map
-        if (typeof window !== "undefined" && window.__dds_presence_map) {
-          setPresenceMap(window.__dds_presence_map);
-        }
-
         // Load database users
         await loadRegisteredUsers(false);
       } catch (err: unknown) {
@@ -226,30 +219,12 @@ export default function UsersAdminPage() {
     }
 
     void init();
-
-    // Listen to custom presence events from PresenceTracker
-    function handlePresenceUpdate(e: Event) {
-      const customEvent = e as CustomEvent<Record<string, ConnectedUserPresence>>;
-      if (customEvent.detail) {
-        setPresenceMap(customEvent.detail);
-      }
-    }
-
-    if (typeof window !== "undefined") {
-      window.addEventListener("dds-presence-changed", handlePresenceUpdate);
-    }
-
-    return () => {
-      if (typeof window !== "undefined") {
-        window.removeEventListener("dds-presence-changed", handlePresenceUpdate);
-      }
-    };
   }, [loadRegisteredUsers]);
 
-  // Combined active map from both WebSocket presence and server heartbeat sessions
+  // Active users are refreshed from the MySQL-backed heartbeat endpoint.
   const combinedActiveMap = useMemo(() => {
-    return { ...serverSessions, ...presenceMap };
-  }, [serverSessions, presenceMap]);
+    return serverSessions;
+  }, [serverSessions]);
 
   // Separate Connected Users from Administrator
   const connectedUsersList = useMemo(() => {
@@ -619,8 +594,8 @@ export default function UsersAdminPage() {
               ) : (
                 filteredUsers.map((u) => {
                   const isOnline = Boolean(
-                    presenceMap[u.id] ||
-                    Object.values(presenceMap).some((p) => p.email === u.email)
+                    combinedActiveMap[u.id] ||
+                    Object.values(combinedActiveMap).some((p) => p.email === u.email)
                   );
 
                   return (
