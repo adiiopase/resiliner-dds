@@ -232,7 +232,10 @@ if ($path === '/auth/login' && $method === 'POST') {
 
     // Check if admin pin requested
     if ($email === ADMIN_EMAIL && !empty($adminPin)) {
-        if ($adminPin !== ADMIN_PIN) {
+        if (ADMIN_PIN === '') {
+            jsonResponse(["error" => "Le PIN administrateur n'est pas configuré côté serveur"], 503);
+        }
+        if (!hash_equals(ADMIN_PIN, $adminPin)) {
             jsonResponse(["error" => "Code PIN administrateur incorrect"], 403);
         }
         $userData['role'] = 'manager';
@@ -250,9 +253,13 @@ if ($path === '/auth/login' && $method === 'POST') {
 
 // 4. AUTH: VERIFY ADMIN PIN
 if ($path === '/auth/verify-pin' && $method === 'POST') {
+    if (ADMIN_PIN === '') {
+        jsonResponse(["valid" => false, "error" => "Le PIN administrateur n'est pas configuré côté serveur"], 503);
+    }
+
     $input = getJsonInput();
     $pin = trim($input['pin'] ?? '');
-    if ($pin === ADMIN_PIN) {
+    if ($pin !== '' && hash_equals(ADMIN_PIN, $pin)) {
         jsonResponse(["valid" => true, "message" => "Code PIN valide"]);
     } else {
         jsonResponse(["valid" => false, "error" => "Code PIN invalide"], 403);

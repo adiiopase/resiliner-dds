@@ -9,8 +9,13 @@ function getSessionSecret() {
 
 export function verifyConfiguredAdminPin(candidate: string) {
   const clean = candidate.trim();
-  const configuredPin = (process.env.ADMIN_PIN || "1957").trim();
-  return clean === configuredPin;
+  const configuredPin = process.env.ADMIN_PIN?.trim();
+  if (!clean || !configuredPin) return false;
+
+  const candidateBytes = Buffer.from(clean);
+  const configuredBytes = Buffer.from(configuredPin);
+  return candidateBytes.length === configuredBytes.length &&
+    timingSafeEqual(candidateBytes, configuredBytes);
 }
 
 export function createAdminPinSessionToken() {

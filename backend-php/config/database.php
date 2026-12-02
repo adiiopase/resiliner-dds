@@ -5,7 +5,7 @@ define('DB_NAME', 'dds_db');
 define('DB_USER', 'dds_user');
 define('DB_PASS', 'DdsSecure_2026!Px');
 define('ADMIN_EMAIL', 'adiiopase@gmail.com');
-define('ADMIN_PIN', '1957');
+define('ADMIN_PIN', trim((string) getenv('ADMIN_PIN')));
 define('JWT_SECRET', 'dds_secret_key_2026_super_secure_hash_89412');
 
 function getDbConnection() {

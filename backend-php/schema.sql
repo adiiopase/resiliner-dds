@@ -131,7 +131,7 @@ CREATE TABLE IF NOT EXISTS ocr_processed_documents (
     FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
--- Insert initial Admin user (adiiopase@gmail.com) with PIN 1957 / pass
+-- Insert the initial administrator account.
 INSERT INTO users (id, email, password_hash, role)
 VALUES ('00000000-0000-0000-0000-000000000001', 'adiiopase@gmail.com', '$2y$12$Nq9v7ePq5o8mKjL1uT0b8.Y1lq2e3r4t5y6u7i8o9p0a1s2d3f4g5', 'manager')
 ON DUPLICATE KEY UPDATE role = 'manager';

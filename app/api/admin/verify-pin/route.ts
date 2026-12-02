@@ -22,7 +22,7 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "Accès administrateur requis." }, { status: 403 });
   }
 
-  if (!process.env.ADMIN_PIN) {
+  if (!process.env.ADMIN_PIN?.trim()) {
     return NextResponse.json(
       { error: "Le PIN administrateur doit être configuré côté serveur." },
       { status: 503 },
