@@ -1,22 +1,10 @@
 "use client";
 
-import { useEffect, useState } from "react";
 import { usePathname } from "next/navigation";
 import Link from "next/link";
-import { ddsClient } from "@/lib/ddsClient";
 
-export default function UserNavigation() {
-  const [isManager, setIsManager] = useState(false);
+export default function UserNavigation({ isManager }: { isManager: boolean }) {
   const pathname = usePathname();
-
-  useEffect(() => {
-    async function loadRole() {
-      const { data } = await ddsClient.auth.getUser();
-      setIsManager(data.user?.role === "manager");
-    }
-
-    void loadRole();
-  }, []);
 
   const linkClass = (path: string) => {
     const active = pathname === path;

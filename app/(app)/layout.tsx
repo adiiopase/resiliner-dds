@@ -1,11 +1,40 @@
 "use client";
 
-import React from "react";
+import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import UserNavigation from "./UserNavigation";
 import PresenceTracker from "@/components/PresenceTracker";
+import { ddsClient } from "@/lib/ddsClient";
+
+type CurrentUser = {
+  email: string;
+  role: string;
+};
 
 export default function AppLayout({ children }: { children: React.ReactNode }) {
+  const [currentUser, setCurrentUser] = useState<CurrentUser | null>(null);
+
+  useEffect(() => {
+    let active = true;
+
+    async function loadCurrentUser() {
+      const { data } = await ddsClient.auth.getUser();
+      if (!active) return;
+
+      const user = data?.user;
+      if (user && typeof user.email === "string" && typeof user.role === "string") {
+        setCurrentUser({ email: user.email, role: user.role });
+      } else {
+        setCurrentUser(null);
+      }
+    }
+
+    void loadCurrentUser();
+    return () => {
+      active = false;
+    };
+  }, []);
+
   return (
     <div className="min-h-screen flex bg-slate-100 font-sans">
       {/* Global Realtime Presence Tracker */}
@@ -26,7 +55,7 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
         </div>
 
         <nav className="flex-1 px-4 py-5 overflow-y-auto">
-          <UserNavigation />
+          <UserNavigation isManager={currentUser?.role === "manager"} />
         </nav>
 
         <div className="p-4 border-t border-slate-800 text-xs">
@@ -68,12 +97,14 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
               <span>📊</span> Dashboard
             </Link>
 
-            <Link
-              href="/users"
-              className="text-xs sm:text-sm font-semibold text-slate-600 hover:text-blue-600 text-decoration-none px-2.5 py-1.5 rounded-lg hover:bg-slate-100 transition inline-flex items-center gap-1.5"
+            <div
+              title={currentUser?.email}
+              aria-label={currentUser?.email ? `Compte connecté : ${currentUser.email}` : "Compte"}
+              className="text-xs sm:text-sm font-semibold text-slate-600 px-2.5 py-1.5 inline-flex items-center gap-1.5 max-w-[180px] sm:max-w-[260px]"
             >
               <span>👤</span> Compte
-            </Link>
+              <span className="truncate">{currentUser?.email || ""}</span>
+            </div>
 
             <div className="h-4 w-px bg-slate-200 hidden sm:block" />
 
