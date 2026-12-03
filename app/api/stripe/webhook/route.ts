@@ -32,6 +32,9 @@ export async function POST(request: Request) {
 
   if (event.type === "checkout.session.completed") {
     const session = event.data.object as Stripe.Checkout.Session;
+    if (session.mode !== "payment" || session.payment_status !== "paid") {
+      return NextResponse.json({ received: true });
+    }
     const invoiceId = session.metadata?.invoice_id;
     if (invoiceId) {
       try {

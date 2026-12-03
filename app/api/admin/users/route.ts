@@ -7,11 +7,7 @@ export const dynamic = "force-dynamic";
 export async function GET(req: NextRequest) {
   try {
     const { user, token } = await getAuthenticatedUser(req);
-    const isManager =
-      user?.role === "manager" ||
-      user?.app_metadata?.role === "manager" ||
-      user?.email?.toLowerCase() === "adiiopase@gmail.com" ||
-      user?.email?.toLowerCase() === "adiopa@yahoo.fr";
+    const isManager = user?.role === "manager";
 
     if (!user || !token) {
       return NextResponse.json({ error: "Non authentifié" }, { status: 401 });

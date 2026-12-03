@@ -36,13 +36,7 @@ export function proxy(request: NextRequest) {
     pathname.startsWith("/commande");
 
   const isAdminPage = adminPaths.some((path) => pathname.startsWith(path));
-  const normalizedEmail = user?.email?.toLowerCase();
-  const isAdminUser = Boolean(
-    user &&
-      (user.role === "manager" ||
-        normalizedEmail === "adiiopase@gmail.com" ||
-        normalizedEmail === "adiopa@yahoo.fr"),
-  );
+  const isAdminUser = user?.role === "manager";
 
   if ((isProtected || isAdminPage) && !user) {
     const loginUrl = new URL("/login", request.url);
@@ -55,7 +49,7 @@ export function proxy(request: NextRequest) {
   }
 
   const requiresAdminPin = isAdminPage ||
-    (normalizedEmail === "adiiopase@gmail.com" && pathname.startsWith("/dashboard"));
+    (isAdminUser && pathname.startsWith("/dashboard"));
 
   if (requiresAdminPin && !verifyAdminPinSessionToken(request.cookies.get(ADMIN_PIN_COOKIE)?.value)) {
     const loginUrl = new URL("/login", request.url);

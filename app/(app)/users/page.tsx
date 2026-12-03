@@ -190,10 +190,7 @@ export default function UsersAdminPage() {
           return;
         }
 
-        const manager =
-          user.app_metadata?.role === "manager" ||
-          user.email === "adiiopase@gmail.com" ||
-          user.email === "adiopa@yahoo.fr";
+        const manager = user.role === "manager";
 
         setIsManager(manager);
         setCurrentUser({
@@ -229,10 +226,7 @@ export default function UsersAdminPage() {
   // Separate Connected Users from Administrator
   const connectedUsersList = useMemo(() => {
     return Object.values(combinedActiveMap).filter((u) => {
-      const isUserAdmin =
-        u.role === "manager" ||
-        u.email?.toLowerCase() === "adiiopase@gmail.com" ||
-        u.email?.toLowerCase() === "adiopa@yahoo.fr";
+      const isUserAdmin = u.role === "manager";
       // Exclude Administrator from users list
       return !isUserAdmin;
     });
@@ -241,10 +235,7 @@ export default function UsersAdminPage() {
   // Online admin presence if any
   const adminPresence = useMemo(() => {
     return Object.values(combinedActiveMap).find(
-      (u) =>
-        u.role === "manager" ||
-        u.email?.toLowerCase() === "adiiopase@gmail.com" ||
-        u.email?.toLowerCase() === "adiopa@yahoo.fr"
+      (u) => u.role === "manager"
     );
   }, [combinedActiveMap]);
 
@@ -253,10 +244,7 @@ export default function UsersAdminPage() {
     return registeredUsers
       .filter((u) => {
         // Exclude admin from regular users directory list as well
-        const isUserAdmin =
-          u.role === "manager" ||
-          u.email?.toLowerCase() === "adiiopase@gmail.com" ||
-          u.email?.toLowerCase() === "adiopa@yahoo.fr";
+        const isUserAdmin = u.role === "manager";
         return !isUserAdmin;
       })
       .filter((u) => {

@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import Stripe from "stripe";
+import { createPaidInvoice } from "@/lib/ddsInternal";
 import { getAuthenticatedUser } from "@/lib/ddsServer";
 
 export const dynamic = "force-dynamic";
@@ -16,6 +17,9 @@ export async function POST(req: NextRequest) {
     }
 
     const body = await req.json();
+    if (!body || typeof body !== "object" || Array.isArray(body)) {
+      return NextResponse.json({ error: "Données de scan invalides." }, { status: 400 });
+    }
     const {
       paymentMethod, // 'license' or 'direct'
       licenseNumber = "",
@@ -24,6 +28,22 @@ export async function POST(req: NextRequest) {
       scanCount = 1,
       documentIds = [],
     } = body;
+
+    if (paymentMethod !== "license" && paymentMethod !== "direct") {
+      return NextResponse.json({ error: "Mode de paiement invalide." }, { status: 400 });
+    }
+    if (
+      !Number.isSafeInteger(totalBytes) ||
+      totalBytes < 0 ||
+      !Number.isSafeInteger(scanCount) ||
+      scanCount < 1 ||
+      !Array.isArray(documentIds) ||
+      !documentIds.every((id: unknown) => typeof id === "string") ||
+      typeof licenseNumber !== "string" ||
+      (licenseId !== null && typeof licenseId !== "string")
+    ) {
+      return NextResponse.json({ error: "Données de scan invalides." }, { status: 400 });
+    }
 
     // Quantités obligatoirement en nombres entiers sans décimales
     const totalMb = Math.max(1, Math.ceil(totalBytes / (1024 * 1024))); // Nombre entier de Mo
@@ -112,7 +132,7 @@ export async function POST(req: NextRequest) {
       }
 
       const stripe = new Stripe(secretKey);
-      const origin = req.headers.get("origin") ?? "http://localhost:3000";
+      const origin = new URL(req.url).origin;
       const stripeChargeAmount = Math.max(50, invoiceAmountTtcCents); // minimum 50 cents EUR on Stripe
 
       const session = await stripe.checkout.sessions.create({
@@ -155,56 +175,31 @@ export async function POST(req: NextRequest) {
     }
 
     // 3. If License payment -> Immediate confirmation and paid invoice creation
-    const { data: invoice, error: invError } = await ddsClient
-      .from("invoices")
-      .insert({
-        user_id: user.id,
-        invoice_number: invoiceNumber,
-        description: invoiceDescription,
-        product: "Scan Mobile & OCR Souverain",
-        quantity: totalMb > 0 ? totalMb : 1,
-        quantity_unit: totalMb > 0 ? "Mo" : "scans",
-        amount_cents: 0,
-        amount_ht_cents: 0,
-        vat_rate: 20.0,
-        total_ttc_cents: 0,
-        status: "paid",
-        customer_confirmed: true,
-        validated_by_admin: true,
-        license_id: licenseUsedId,
-        source: "mobile-scan",
-        sent_at: new Date().toISOString(),
-        due_date: new Date().toISOString().split("T")[0],
-        metadata: {
-          scan_count: scanCount,
-          total_bytes: totalBytes,
-          document_ids: documentIds,
-          payment_method: "license",
-          license_number: activeLicenseInfo?.license_number || null,
-          license_applied: activeLicenseInfo ? activeLicenseInfo.plan_name : "Licence Vérifiée",
-        },
-      })
-      .select()
-      .single();
-
-    if (invError) {
-      console.warn("Notice: Facture licence créée avec fallback", invError.message);
+    const serviceKey = process.env.DDS_API_SERVICE_KEY;
+    if (!serviceKey) {
+      return NextResponse.json({ error: "Service de facturation non configuré." }, { status: 503 });
     }
+    const invoice = await createPaidInvoice({
+      user_id: user.id,
+      invoice_number: invoiceNumber,
+      description: invoiceDescription,
+      amount_cents: 0,
+      license_id: licenseUsedId,
+      metadata: {
+        scan_count: scanCount,
+        total_bytes: totalBytes,
+        document_ids: documentIds,
+        payment_method: "license",
+        license_number: activeLicenseInfo?.license_number || null,
+        license_applied: activeLicenseInfo ? activeLicenseInfo.plan_name : "Licence Vérifiée",
+      },
+    }, serviceKey);
 
     return NextResponse.json({
       success: true,
       stripeCheckout: false,
       message: "Paiement validé avec succès par votre licence souveraine.",
-      invoice: invoice || {
-        id: `temp-${Date.now()}`,
-        invoice_number: invoiceNumber,
-        description: invoiceDescription,
-        total_ttc_eur: "0.00",
-        status: "paid",
-        customer_confirmed: true,
-        validated_by_admin: true,
-        created_at: new Date().toISOString(),
-      },
+      invoice,
       license: activeLicenseInfo,
     });
   } catch (err: unknown) {

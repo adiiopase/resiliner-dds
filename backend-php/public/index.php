@@ -15,10 +15,14 @@ $allowedOrigins = [
     'http://localhost:3001'
 ];
 $origin = $_SERVER['HTTP_ORIGIN'] ?? '';
-if (in_array($origin, $allowedOrigins) || empty($origin)) {
-    header("Access-Control-Allow-Origin: " . ($origin ?: '*'));
-} else {
-    header("Access-Control-Allow-Origin: *");
+if ($origin !== '') {
+    if (!in_array($origin, $allowedOrigins, true)) {
+        http_response_code(403);
+        echo json_encode(["error" => "Origine non autorisée"]);
+        exit;
+    }
+    header("Access-Control-Allow-Origin: " . $origin);
+    header("Vary: Origin");
 }
 header("Access-Control-Allow-Credentials: true");
 header("Access-Control-Allow-Methods: GET, POST, PUT, DELETE, OPTIONS");
@@ -52,17 +56,25 @@ function normalizeDbValue($value) {
 }
 
 function generateUuid() {
+    $bytes = random_bytes(16);
+    $bytes[6] = chr((ord($bytes[6]) & 0x0f) | 0x40);
+    $bytes[8] = chr((ord($bytes[8]) & 0x3f) | 0x80);
+    $hex = bin2hex($bytes);
+
     return sprintf(
-        '%04x%04x-%04x-%04x-%04x-%04x%04x%04x',
-        mt_rand(0, 0xffff), mt_rand(0, 0xffff),
-        mt_rand(0, 0xffff),
-        mt_rand(0, 0x0fff) | 0x4000,
-        mt_rand(0, 0x3fff) | 0x8000,
-        mt_rand(0, 0xffff), mt_rand(0, 0xffff), mt_rand(0, 0xffff)
+        '%s-%s-%s-%s-%s',
+        substr($hex, 0, 8),
+        substr($hex, 8, 4),
+        substr($hex, 12, 4),
+        substr($hex, 16, 4),
+        substr($hex, 20)
     );
 }
 
 function createToken($user) {
+    if (JWT_SECRET === '') {
+        jsonResponse(["error" => "Configuration d'authentification manquante"], 503);
+    }
     $header = base64_encode(json_encode(['alg' => 'HS256', 'typ' => 'JWT']));
     $payload = base64_encode(json_encode([
         'sub' => $user['id'],
@@ -76,6 +88,9 @@ function createToken($user) {
 }
 
 function getAuthUser() {
+    if (JWT_SECRET === '') {
+        jsonResponse(["error" => "Configuration d'authentification manquante"], 503);
+    }
     $headers = getallheaders();
     $authHeader = $headers['Authorization'] ?? $headers['authorization'] ?? '';
     if (empty($authHeader) && isset($_COOKIE['dds_session_token'])) {
@@ -105,15 +120,26 @@ function getAuthUser() {
 }
 
 function isManager($user) {
-    return $user && (
-        ($user['role'] ?? '') === 'manager' ||
-        strtolower($user['email'] ?? '') === 'adiiopase@gmail.com' ||
-        strtolower($user['email'] ?? '') === 'adiopa@yahoo.fr'
-    );
+    return $user && ($user['role'] ?? '') === 'manager';
 }
 
 function createDownloadSignature($documentId, $expiresAt) {
+    if (JWT_SECRET === '') {
+        jsonResponse(["error" => "Configuration de signature manquante"], 503);
+    }
     return hash_hmac('sha256', $documentId . '.' . $expiresAt, JWT_SECRET);
+}
+
+function resolveStoredDocumentPath($storageDir, $storedPath) {
+    if (!is_string($storedPath) || $storedPath === '') {
+        return null;
+    }
+    $storageRoot = realpath($storageDir);
+    $filePath = realpath($storageDir . DIRECTORY_SEPARATOR . $storedPath);
+    if (!$storageRoot || !$filePath || !str_starts_with($filePath, $storageRoot . DIRECTORY_SEPARATOR)) {
+        return null;
+    }
+    return $filePath;
 }
 
 // --- ROUTING ---
@@ -144,15 +170,25 @@ if ($path === '/health' && $method === 'GET') {
 
 // 2. AUTH: SIGNUP
 if ($path === '/auth/signup' && $method === 'POST') {
+    if (JWT_SECRET === '') {
+        jsonResponse(["error" => "Configuration d'authentification manquante"], 503);
+    }
     $input = getJsonInput();
-    $email = strtolower(trim($input['email'] ?? ''));
+    $emailInput = $input['email'] ?? '';
     $password = $input['password'] ?? '';
 
+    if (!is_string($emailInput)) {
+        jsonResponse(["error" => "Adresse email invalide"], 400);
+    }
+    $email = strtolower(trim($emailInput));
     if (empty($email) || !filter_var($email, FILTER_VALIDATE_EMAIL)) {
         jsonResponse(["error" => "Adresse email invalide"], 400);
     }
-    if (strlen($password) < 6) {
+    if (!is_string($password) || strlen($password) < 6) {
         jsonResponse(["error" => "Le mot de passe doit comporter au moins 6 caractères"], 400);
+    }
+    if (in_array($email, [ADMIN_EMAIL, 'adiopa@yahoo.fr'], true)) {
+        jsonResponse(["error" => "Le compte administrateur ne peut pas être créé par inscription publique"], 403);
     }
 
     $pdo = getDbConnection();
@@ -163,14 +199,14 @@ if ($path === '/auth/signup' && $method === 'POST') {
     }
 
     $userId = generateUuid();
-    $role = ($email === ADMIN_EMAIL) ? 'manager' : 'user';
+    $role = 'user';
     $hash = password_hash($password, PASSWORD_BCRYPT);
 
     $stmt = $pdo->prepare("INSERT INTO users (id, email, password_hash, role) VALUES (?, ?, ?, ?)");
     $stmt->execute([$userId, $email, $hash, $role]);
 
     // Create user quota
-    $quotaLimit = ($role === 'manager') ? 1048576000 : 2097152;
+    $quotaLimit = 2097152;
     $stmtQ = $pdo->prepare("INSERT INTO user_quotas (user_id, quota_limit_bytes, used_bytes) VALUES (?, ?, 0)");
     $stmtQ->execute([$userId, $quotaLimit]);
 
@@ -188,13 +224,19 @@ if ($path === '/auth/signup' && $method === 'POST') {
 
 // 3. AUTH: LOGIN
 if ($path === '/auth/login' && $method === 'POST') {
+    if (JWT_SECRET === '') {
+        jsonResponse(["error" => "Configuration d'authentification manquante"], 503);
+    }
     $input = getJsonInput();
-    $email = strtolower(trim($input['email'] ?? ''));
+    $emailInput = $input['email'] ?? '';
     $password = $input['password'] ?? '';
-    $adminPin = trim($input['admin_pin'] ?? '');
 
-    if (empty($email)) {
+    if (!is_string($emailInput) || trim($emailInput) === '') {
         jsonResponse(["error" => "Email requis"], 400);
+    }
+    $email = strtolower(trim($emailInput));
+    if (!is_string($password) || $password === '') {
+        jsonResponse(["error" => "Identifiants incorrects"], 401);
     }
 
     $pdo = getDbConnection();
@@ -203,25 +245,15 @@ if ($path === '/auth/login' && $method === 'POST') {
     $user = $stmt->fetch();
 
     if (!$user) {
-        // If it's the admin, create account seamlessly
-        if ($email === ADMIN_EMAIL) {
-            $userId = generateUuid();
-            $hash = password_hash($password ?: 'dds2026', PASSWORD_BCRYPT);
-            $stmtI = $pdo->prepare("INSERT INTO users (id, email, password_hash, role) VALUES (?, ?, ?, 'manager')");
-            $stmtI->execute([$userId, $email, $hash]);
-            $stmtQ = $pdo->prepare("INSERT INTO user_quotas (user_id, quota_limit_bytes, used_bytes) VALUES (?, 1048576000, 0)");
-            $stmtQ->execute([$userId]);
-            $user = ['id' => $userId, 'email' => $email, 'password_hash' => $hash, 'role' => 'manager'];
-        } else {
-            jsonResponse(["error" => "Identifiants incorrects"], 401);
-        }
+        jsonResponse(["error" => "Identifiants incorrects"], 401);
     }
 
-    // Verify password if not empty and user has password_hash
-    if (!empty($user['password_hash']) && !empty($password)) {
-        if (!password_verify($password, $user['password_hash']) && $email !== ADMIN_EMAIL) {
-            jsonResponse(["error" => "Identifiants incorrects"], 401);
-        }
+    if (
+        !is_string($user['password_hash'] ?? null) ||
+        $user['password_hash'] === '' ||
+        !password_verify($password, $user['password_hash'])
+    ) {
+        jsonResponse(["error" => "Identifiants incorrects"], 401);
     }
 
     $userData = [
@@ -229,17 +261,6 @@ if ($path === '/auth/login' && $method === 'POST') {
         'email' => $user['email'],
         'role' => $user['role']
     ];
-
-    // Check if admin pin requested
-    if ($email === ADMIN_EMAIL && !empty($adminPin)) {
-        if (ADMIN_PIN === '') {
-            jsonResponse(["error" => "Le PIN administrateur n'est pas configuré côté serveur"], 503);
-        }
-        if (!hash_equals(ADMIN_PIN, $adminPin)) {
-            jsonResponse(["error" => "Code PIN administrateur incorrect"], 403);
-        }
-        $userData['role'] = 'manager';
-    }
 
     $token = createToken($userData);
     jsonResponse([
@@ -281,6 +302,87 @@ if ($path === '/auth/logout' && $method === 'POST') {
 }
 
 // Internal server-to-server actions
+if ($path === '/internal/invoices/create-paid' && $method === 'POST') {
+    $serviceKey = getenv('DDS_API_SERVICE_KEY');
+    if (!$serviceKey) jsonResponse(["error" => "Service interne non configuré"], 503);
+    $headers = getallheaders();
+    $authorization = $headers['Authorization'] ?? $headers['authorization'] ?? '';
+    $providedKey = is_string($authorization) && str_starts_with($authorization, 'Bearer ')
+        ? substr($authorization, 7)
+        : '';
+    if ($providedKey === '' || !hash_equals($serviceKey, $providedKey)) {
+        jsonResponse(["error" => "Non autorisé"], 401);
+    }
+
+    $input = getJsonInput();
+    $userId = $input['user_id'] ?? '';
+    $invoiceNumber = $input['invoice_number'] ?? '';
+    $description = $input['description'] ?? '';
+    $amountCents = $input['amount_cents'] ?? null;
+    $licenseId = $input['license_id'] ?? null;
+    $metadata = $input['metadata'] ?? [];
+    $sessionId = $input['stripe_session_id'] ?? '';
+    if (
+        !is_string($userId) || $userId === '' ||
+        !is_string($invoiceNumber) || $invoiceNumber === '' || strlen($invoiceNumber) > 100 ||
+        !is_string($description) || $description === '' ||
+        !is_int($amountCents) || $amountCents < 0 ||
+        !is_array($metadata) ||
+        !is_string($sessionId) || strlen($sessionId) > 255 ||
+        ($licenseId !== null && !is_string($licenseId))
+    ) {
+        jsonResponse(["error" => "Données de facture invalides"], 400);
+    }
+    if ($sessionId !== '') {
+        $metadata['stripe_session_id'] = $sessionId;
+    }
+
+    $pdo = getDbConnection();
+    $userCheck = $pdo->prepare("SELECT id FROM users WHERE id = ?");
+    $userCheck->execute([$userId]);
+    if (!$userCheck->fetch()) jsonResponse(["error" => "Utilisateur introuvable"], 404);
+
+    if ($sessionId !== '') {
+        $existing = $pdo->prepare(
+            "SELECT * FROM invoices WHERE JSON_UNQUOTE(JSON_EXTRACT(metadata, '$.stripe_session_id')) = ? LIMIT 1"
+        );
+        $existing->execute([$sessionId]);
+        $invoice = $existing->fetch();
+        if ($invoice) {
+            if ($invoice['user_id'] !== $userId || $invoice['status'] !== 'paid') {
+                jsonResponse(["error" => "Session de paiement déjà associée"], 409);
+            }
+            jsonResponse(["invoice" => $invoice, "existing" => true]);
+        }
+    }
+
+    $numberCheck = $pdo->prepare("SELECT id FROM invoices WHERE invoice_number = ?");
+    $numberCheck->execute([$invoiceNumber]);
+    if ($numberCheck->fetch()) jsonResponse(["error" => "Numéro de facture déjà utilisé"], 409);
+
+    $invoiceId = generateUuid();
+    $metadataJson = json_encode($metadata, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+    if ($metadataJson === false) jsonResponse(["error" => "Métadonnées de facture invalides"], 400);
+    $insert = $pdo->prepare("
+        INSERT INTO invoices
+            (id, user_id, invoice_number, description, amount_cents, status, source,
+             customer_confirmed, validated_by_admin, license_id, metadata)
+        VALUES (?, ?, ?, ?, ?, 'paid', 'mobile-scan', 1, 1, ?, ?)
+    ");
+    $insert->execute([
+        $invoiceId,
+        $userId,
+        $invoiceNumber,
+        $description,
+        $amountCents,
+        is_string($licenseId) && $licenseId !== '' ? $licenseId : null,
+        $metadataJson,
+    ]);
+    $result = $pdo->prepare("SELECT * FROM invoices WHERE id = ?");
+    $result->execute([$invoiceId]);
+    jsonResponse(["invoice" => $result->fetch(), "existing" => false], 201);
+}
+
 if ($path === '/internal/invoices/mark-paid' && $method === 'POST') {
     $serviceKey = getenv('DDS_API_SERVICE_KEY');
     $headers = getallheaders();
@@ -495,6 +597,7 @@ if ($path === '/homepage-banners' || $path === '/home-carousel-images') {
     }
     if ($method === 'POST') {
         $user = getAuthUser();
+        if (!isManager($user)) jsonResponse(["error" => "Accès administrateur requis"], 403);
         $input = getJsonInput();
         $id = generateUuid();
         $title = $input['title'] ?? 'Bannière';
@@ -539,7 +642,7 @@ if ($path === '/session/heartbeat' || $path === '/active-sessions') {
 // 10. DOCUMENTS: LIST, UPLOAD, DELETE, DOWNLOAD
 $storageDir = __DIR__ . '/../storage/documents';
 if (!is_dir($storageDir)) {
-    mkdir($storageDir, 0777, true);
+    mkdir($storageDir, 0750, true);
 }
 
 if ($path === '/documents' && $method === 'GET') {
@@ -690,8 +793,9 @@ if (preg_match('#^/documents/([a-zA-Z0-9_-]+)/replace$#', $path, $matches) && $m
         jsonResponse(["error" => "Échec du remplacement du document"], 500);
     }
 
-    if ($doc['path'] && is_file($storageDir . '/' . basename($doc['path']))) {
-        @unlink($storageDir . '/' . basename($doc['path']));
+    $oldFilePath = resolveStoredDocumentPath($storageDir, $doc['path']);
+    if ($oldFilePath && is_file($oldFilePath)) {
+        @unlink($oldFilePath);
     }
     $result = $pdo->prepare("SELECT * FROM documents WHERE id = ?");
     $result->execute([$doc['id']]);
@@ -741,15 +845,18 @@ if (preg_match('#^/documents/download/([a-zA-Z0-9_-]+)$#', $path, $matches)) {
         jsonResponse(["error" => "Accès refusé"], 403);
     }
 
-    $filePath = $storageDir . '/' . $doc['path'];
-    if (!file_exists($filePath)) {
+    $filePath = resolveStoredDocumentPath($storageDir, $doc['path']);
+    if (!$filePath || !is_file($filePath)) {
         jsonResponse(["error" => "Fichier physique introuvable"], 404);
     }
 
-    $mime = $doc['mime_type'] ?: 'application/octet-stream';
+    $mime = mime_content_type($filePath) ?: 'application/octet-stream';
+    $downloadName = preg_replace('/[\r\n"\\\\]/', '_', basename((string)$doc['name']));
+    header("X-Content-Type-Options: nosniff");
+    header("Cache-Control: private, no-store");
     header("Content-Type: $mime");
     header("Content-Length: " . filesize($filePath));
-    header("Content-Disposition: inline; filename=\"" . addslashes($doc['name']) . "\"");
+    header("Content-Disposition: attachment; filename=\"" . $downloadName . "\"");
     readfile($filePath);
     exit;
 }
@@ -776,8 +883,8 @@ if (preg_match('#^/documents/([a-zA-Z0-9_-]+)$#', $path, $matches)) {
     }
 
     if ($method === 'DELETE') {
-        $filePath = $storageDir . '/' . $doc['path'];
-        if (file_exists($filePath)) @unlink($filePath);
+        $filePath = resolveStoredDocumentPath($storageDir, $doc['path']);
+        if ($filePath && is_file($filePath)) @unlink($filePath);
 
         $stmtD = $pdo->prepare("DELETE FROM documents WHERE id = ?");
         $stmtD->execute([$docId]);
@@ -807,6 +914,7 @@ if ($path === '/invoices') {
     }
 
     if ($method === 'POST') {
+        if (!isManager($user)) jsonResponse(["error" => "Accès administrateur requis"], 403);
         $input = getJsonInput();
         $id = generateUuid();
         $invNum = $input['invoice_number'] ?? ('FAC-' . date('Ymd') . '-' . mt_rand(100, 999));
@@ -853,6 +961,14 @@ if ($path === '/query' && $method === 'POST') {
     }
     if ($table === 'users' && !isManager($user)) {
         jsonResponse(["error" => "Accès administrateur requis"], 403);
+    }
+    if (
+        $user &&
+        !isManager($user) &&
+        in_array($table, ['user_quotas', 'user_licenses', 'invoices'], true) &&
+        $action !== 'select'
+    ) {
+        jsonResponse(["error" => "Cette opération doit être effectuée par un service autorisé"], 403);
     }
     if (in_array($table, ['active_user_sessions', 'homepage_banners']) && $action !== 'select' && !isManager($user)) {
         jsonResponse(["error" => "Accès administrateur requis"], 403);
@@ -909,6 +1025,9 @@ if ($path === '/query' && $method === 'POST') {
     if ($action === 'insert') {
         if (!$user) jsonResponse(["error" => "Authentification requise"], 401);
         if ($table === 'users') jsonResponse(["error" => "Utilisez le point d’accès d’inscription"], 400);
+        if ($table === 'documents' && !isManager($user)) {
+            jsonResponse(["error" => "Utilisez le point d’accès sécurisé des documents"], 403);
+        }
         $data = $input['data'] ?? [];
         if (!isset($data['id'])) $data['id'] = generateUuid();
         if (isset($data['user_id']) && $user['role'] !== 'manager') {
@@ -937,6 +1056,13 @@ if ($path === '/query' && $method === 'POST') {
         $data = $input['data'] ?? [];
         if (!is_array($data) || !$data) jsonResponse(["error" => "Aucune donnée à modifier"], 400);
         if ($table === 'users' && !isManager($user)) jsonResponse(["error" => "Accès administrateur requis"], 403);
+        if ($table === 'documents' && !isManager($user)) {
+            foreach (array_keys($data) as $column) {
+                if (!in_array($column, ['name', 'category'], true)) {
+                    jsonResponse(["error" => "Champ document non modifiable"], 403);
+                }
+            }
+        }
 
         $set = [];
         $params = [];
@@ -966,6 +1092,9 @@ if ($path === '/query' && $method === 'POST') {
 
     if ($action === 'delete') {
         if (!$user) jsonResponse(["error" => "Authentification requise"], 401);
+        if ($table === 'documents' && !isManager($user)) {
+            jsonResponse(["error" => "Utilisez le point d’accès sécurisé des documents"], 403);
+        }
         $sql = "DELETE FROM `$table` WHERE 1=1";
         $params = [];
 

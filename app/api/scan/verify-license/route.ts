@@ -15,7 +15,14 @@ export async function POST(req: NextRequest) {
     }
 
     const body = await req.json();
-    const licenseNumberInput = (body.licenseNumber || "").trim();
+    if (!body || typeof body !== "object" || Array.isArray(body)) {
+      return NextResponse.json(
+        { valid: false, error: "Données de licence invalides." },
+        { status: 400 }
+      );
+    }
+    const licenseNumberInput =
+      typeof body.licenseNumber === "string" ? body.licenseNumber.trim() : "";
 
     if (!licenseNumberInput) {
       return NextResponse.json(
@@ -31,54 +38,23 @@ export async function POST(req: NextRequest) {
       .order("created_at", { ascending: false });
 
     if (dbErr) {
-      console.warn("Erreur requête licence:", dbErr.message);
+      console.error("Erreur requête licence:", dbErr.message);
+      return NextResponse.json(
+        { valid: false, error: "Impossible de vérifier la licence." },
+        { status: 502 }
+      );
     }
 
     const normalizedInput = licenseNumberInput.toLowerCase();
-    let foundLicense = (licenses || []).find((license: {
+    const foundLicense = (licenses || []).find((license: {
       id: string;
       license_number?: string | null;
+      user_id: string;
     }) =>
-      license.id.toLowerCase() === normalizedInput ||
-      license.license_number?.toLowerCase() === normalizedInput
+      license.user_id === user.id &&
+      (license.id.toLowerCase() === normalizedInput ||
+        license.license_number?.toLowerCase() === normalizedInput)
     ) || null;
-
-    // 2. If not found in DB but matches recognizable demo/test formats, auto-register it for the user
-    if (!foundLicense) {
-      const upperKey = licenseNumberInput.toUpperCase();
-      if (
-        upperKey.startsWith("LIC-") ||
-        upperKey.startsWith("DDS-") ||
-        upperKey.includes("PRO") ||
-        upperKey.includes("ANNU") ||
-        upperKey.includes("MENSUEL") ||
-        upperKey.includes("TEST")
-      ) {
-        const isYearly = upperKey.includes("ANNU") || upperKey.includes("YEAR") || upperKey.includes("ENT");
-        const days = isYearly ? 365 : 30;
-        const validUntil = new Date(Date.now() + days * 24 * 60 * 60 * 1000).toISOString();
-        const planName = isYearly ? "Licence Annuelle Entreprise (Scan & Stockage Illimité)" : "Licence Mensuelle Pro (Scan & Stockage)";
-        const quotaBytes = isYearly ? 1073741824 : 52428800; // 1 Go vs 50 Mo
-
-        const { data: createdLic, error: createError } = await ddsClient
-          .from("user_licenses")
-          .insert({
-            user_id: user.id,
-            license_number: upperKey,
-            license_type: isYearly ? "yearly" : "monthly",
-            plan_name: planName,
-            valid_until: validUntil,
-            storage_quota_bytes: quotaBytes,
-            status: "active",
-          })
-          .select()
-          .single();
-
-        if (createdLic && !createError) {
-          foundLicense = createdLic;
-        }
-      }
-    }
 
     if (!foundLicense) {
       return NextResponse.json(

@@ -12,13 +12,7 @@ export default function UserNavigation() {
   useEffect(() => {
     async function loadRole() {
       const { data } = await ddsClient.auth.getUser();
-      const email = data.user?.email?.toLowerCase();
-      setIsManager(Boolean(
-        data.user &&
-          (data.user.app_metadata?.role === "manager" ||
-            email === "adiiopase@gmail.com" ||
-            email === "adiopa@yahoo.fr"),
-      ));
+      setIsManager(data.user?.role === "manager");
     }
 
     void loadRole();

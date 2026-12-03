@@ -32,7 +32,7 @@ function LoginForm() {
     }
 
     try {
-      const { error } = await ddsClient.auth.signInWithPassword({
+      const { data, error } = await ddsClient.auth.signInWithPassword({
         email: cleanEmail,
         password,
       });
@@ -48,8 +48,7 @@ function LoginForm() {
         return;
       }
 
-      const normalizedEmail = cleanEmail.toLowerCase();
-      if (normalizedEmail === ADMIN_EMAIL) {
+      if (data?.user?.role === "manager") {
         setRequiresAdminPin(true);
         setLoading(false);
         return;

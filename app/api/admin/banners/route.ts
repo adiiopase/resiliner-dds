@@ -7,14 +7,7 @@ export const dynamic = "force-dynamic";
 
 async function authorize(req: NextRequest) {
   const { user } = await getAuthenticatedUser(req);
-  const email = user?.email?.toLowerCase();
-  const isManager = Boolean(
-    user &&
-      (user.role === "manager" ||
-        user.app_metadata?.role === "manager" ||
-        email === "adiiopase@gmail.com" ||
-        email === "adiopa@yahoo.fr"),
-  );
+  const isManager = user?.role === "manager";
 
   if (!user || !isManager) {
     return {

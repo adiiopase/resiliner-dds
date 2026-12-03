@@ -35,7 +35,7 @@ export async function POST(request: NextRequest) {
 
   try {
     const stripe = new Stripe(secretKey);
-    const origin = request.headers.get("origin") ?? "http://localhost:3000";
+    const origin = new URL(request.url).origin;
     const amount = invoice.total_ttc_cents ?? invoice.amount_cents ?? ((invoice.amount_ht_cents ?? 0) * 1.2);
 
     const session = await stripe.checkout.sessions.create({

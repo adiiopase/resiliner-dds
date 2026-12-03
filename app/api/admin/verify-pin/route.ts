@@ -14,10 +14,7 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "Authentification requise." }, { status: 401 });
   }
 
-  const email = user.email?.toLowerCase();
-  const isAdmin = user.app_metadata?.role === "manager" ||
-    email === "adiiopase@gmail.com" ||
-    email === "adiopa@yahoo.fr";
+  const isAdmin = user.role === "manager";
   if (!isAdmin) {
     return NextResponse.json({ error: "Accès administrateur requis." }, { status: 403 });
   }

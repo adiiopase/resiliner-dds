@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import Stripe from "stripe";
+import { createPaidInvoice } from "@/lib/ddsInternal";
 import { getAuthenticatedUser } from "@/lib/ddsServer";
 
 export const dynamic = "force-dynamic";
@@ -15,9 +16,10 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const { sessionId } = await req.json();
+    const body = await req.json();
+    const sessionId = body?.sessionId;
 
-    if (!sessionId) {
+    if (typeof sessionId !== "string" || sessionId === "") {
       return NextResponse.json(
         { success: false, error: "Paramètres manquants", message: "Le sessionId Stripe est requis." },
         { status: 400 }
@@ -35,20 +37,45 @@ export async function POST(req: NextRequest) {
     const stripe = new Stripe(secretKey);
     const session = await stripe.checkout.sessions.retrieve(sessionId);
 
-    if (session.payment_status === "paid" || session.status === "complete") {
-      const meta = session.metadata || {};
+    const meta = session.metadata || {};
+    if (
+      session.mode !== "payment" ||
+      session.status !== "complete" ||
+      session.payment_status !== "paid"
+    ) {
+      return NextResponse.json({
+        success: false,
+        payment_status: session.payment_status,
+        message: "Le paiement Stripe n'a pas été validé. Aucune facture n'a été créée.",
+      });
+    }
+    if (meta.user_id !== user.id || meta.source !== "mobile-scan") {
+      return NextResponse.json({ success: false, error: "Cette session ne vous appartient pas." }, { status: 403 });
+    }
+    if (session.amount_total === null || !Number.isSafeInteger(session.amount_total)) {
+      return NextResponse.json({ success: false, error: "Montant Stripe invalide." }, { status: 400 });
+    }
+
+    {
       const invoiceNumber = meta.invoice_number || `FAC-SCAN-${new Date().getFullYear()}-${Math.floor(10000 + Math.random() * 90000)}`;
       const description = meta.description || `Numérisation Souveraine - Paiement Stripe Validé`;
       const scanCount = parseInt(meta.scan_count || "1", 10);
       const totalBytes = parseInt(meta.total_bytes || "0", 10);
       const totalMb = parseInt(meta.total_mb || "1", 10);
-      const amountCents = parseInt(meta.amount_cents || String(session.amount_total || 0), 10);
-      const amountHtCents = parseInt(meta.amount_ht_cents || String(Math.round(amountCents / 1.2)), 10);
+      const amountCents = session.amount_total;
+      const amountHtCents = Math.round(amountCents / 1.2);
       let documentIds: string[] = [];
       try {
-        if (meta.document_ids) documentIds = JSON.parse(meta.document_ids);
-      } catch {
-        // ignore
+        if (meta.document_ids) {
+          const parsed = JSON.parse(meta.document_ids);
+          if (!Array.isArray(parsed) || !parsed.every((id: unknown) => typeof id === "string")) {
+            throw new Error("Liste de documents invalide.");
+          }
+          documentIds = parsed;
+        }
+      } catch (error) {
+        console.error("Métadonnées de documents Stripe invalides.", error);
+        return NextResponse.json({ success: false, error: "Données de session invalides." }, { status: 400 });
       }
 
       // Check if invoice already created for this stripe session
@@ -80,61 +107,31 @@ export async function POST(req: NextRequest) {
         });
       }
 
-      // Insert new confirmed and paid invoice
-      const { data: newInvoice, error: insErr } = await ddsClient
-        .from("invoices")
-        .insert({
-          user_id: user.id,
-          invoice_number: invoiceNumber,
-          description: description,
-          product: "Scan Mobile & OCR Souverain",
-          quantity: totalMb > 0 ? totalMb : 1,
-          quantity_unit: "Mo",
-          amount_cents: amountCents,
-          amount_ht_cents: amountHtCents,
-          vat_rate: 20.0,
-          total_ttc_cents: amountCents,
-          status: "paid",
-          customer_confirmed: true,
-          validated_by_admin: true,
-          source: "mobile-scan",
-          sent_at: new Date().toISOString(),
-          due_date: new Date().toISOString().split("T")[0],
-          metadata: {
-            stripe_session_id: sessionId,
-            stripe_payment_status: session.payment_status,
-            scan_count: scanCount,
-            total_bytes: totalBytes,
-            document_ids: documentIds,
-            paid_at: new Date().toISOString(),
-          },
-        })
-        .select()
-        .single();
-
-      if (insErr) {
-        console.warn("Notice insertion facture:", insErr.message);
+      const serviceKey = process.env.DDS_API_SERVICE_KEY;
+      if (!serviceKey) {
+        return NextResponse.json({ success: false, error: "Service de facturation non configuré." }, { status: 503 });
       }
+      const newInvoice = await createPaidInvoice({
+        user_id: user.id,
+        invoice_number: invoiceNumber,
+        description,
+        amount_cents: amountCents,
+        metadata: {
+          stripe_payment_status: session.payment_status,
+          scan_count: scanCount,
+          total_bytes: totalBytes,
+          total_mb: totalMb,
+          amount_ht_cents: amountHtCents,
+          document_ids: documentIds,
+          paid_at: new Date().toISOString(),
+        },
+        stripe_session_id: sessionId,
+      }, serviceKey);
 
       return NextResponse.json({
         success: true,
         message: "Paiement Stripe confirmé et facture enregistrée avec succès.",
-        invoice: newInvoice || {
-          id: `inv-${Date.now()}`,
-          invoice_number: invoiceNumber,
-          description: description,
-          total_ttc_eur: (amountCents / 100).toFixed(2),
-          status: "paid",
-          customer_confirmed: true,
-          validated_by_admin: true,
-          created_at: new Date().toISOString(),
-        },
-      });
-    } else {
-      return NextResponse.json({
-        success: false,
-        payment_status: session.payment_status,
-        message: "Le paiement Stripe n'a pas été validé. Aucune facture n'a été créée.",
+        invoice: newInvoice,
       });
     }
   } catch (err: unknown) {

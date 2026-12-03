@@ -1,12 +1,12 @@
 <?php
 // Database configuration for DigitalDocs Solutions
-define('DB_HOST', 'localhost');
-define('DB_NAME', 'dds_db');
-define('DB_USER', 'dds_user');
-define('DB_PASS', 'DdsSecure_2026!Px');
+define('DB_HOST', getenv('DDS_DB_HOST') ?: 'localhost');
+define('DB_NAME', getenv('DDS_DB_NAME') ?: 'dds_db');
+define('DB_USER', (string) getenv('DDS_DB_USER'));
+define('DB_PASS', (string) getenv('DDS_DB_PASSWORD'));
 define('ADMIN_EMAIL', 'adiiopase@gmail.com');
 define('ADMIN_PIN', trim((string) getenv('ADMIN_PIN')));
-define('JWT_SECRET', 'dds_secret_key_2026_super_secure_hash_89412');
+define('JWT_SECRET', (string) getenv('DDS_JWT_SECRET'));
 
 function getDbConnection() {
     static $pdo = null;
@@ -20,8 +20,9 @@ function getDbConnection() {
         try {
             $pdo = new PDO($dsn, DB_USER, DB_PASS, $options);
         } catch (PDOException $e) {
+            error_log('Database connection error: ' . $e->getMessage());
             http_response_code(500);
-            echo json_encode(["error" => "Database connection error: " . $e->getMessage()]);
+            echo json_encode(["error" => "Database connection error"]);
             exit;
         }
     }

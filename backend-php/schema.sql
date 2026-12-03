@@ -131,14 +131,7 @@ CREATE TABLE IF NOT EXISTS ocr_processed_documents (
     FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
--- Insert the initial administrator account.
-INSERT INTO users (id, email, password_hash, role)
-VALUES ('00000000-0000-0000-0000-000000000001', 'adiiopase@gmail.com', '$2y$12$Nq9v7ePq5o8mKjL1uT0b8.Y1lq2e3r4t5y6u7i8o9p0a1s2d3f4g5', 'manager')
-ON DUPLICATE KEY UPDATE role = 'manager';
-
-INSERT INTO user_quotas (user_id, quota_limit_bytes, used_bytes)
-VALUES ('00000000-0000-0000-0000-000000000001', 1048576000, 0)
-ON DUPLICATE KEY UPDATE quota_limit_bytes = 1048576000;
+-- Provision the first manager manually with a securely generated password hash.
 
 -- Insert default banners
 INSERT INTO homepage_banners (id, title, alt_text, image_url, sort_order, is_active)
