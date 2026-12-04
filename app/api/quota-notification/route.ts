@@ -1,6 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
-import nodemailer from "nodemailer";
 import { getAuthenticatedUser } from "@/lib/ddsServer";
+import { isSmtpConfigured, sendSmtpMail } from "@/lib/ddsMailer";
 
 export async function POST(request: NextRequest) {
   const { user } = await getAuthenticatedUser(request);
@@ -9,10 +9,7 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: "Utilisateur non connecté" }, { status: 401 });
   }
 
-  const host = process.env.SMTP_HOST;
-  const port = Number(process.env.SMTP_PORT || 587);
-  const from = process.env.SMTP_FROM || process.env.SMTP_USER;
-  if (!host || !from || !process.env.SMTP_USER || !process.env.SMTP_PASSWORD) {
+  if (!isSmtpConfigured()) {
     return NextResponse.json(
       { sent: false, error: "Configuration SMTP incomplète." },
       { status: 503 }
@@ -20,17 +17,7 @@ export async function POST(request: NextRequest) {
   }
 
   try {
-    const transporter = nodemailer.createTransport({
-      host,
-      port,
-      secure: process.env.SMTP_SECURE === "true",
-      auth: {
-        user: process.env.SMTP_USER,
-        pass: process.env.SMTP_PASSWORD,
-      },
-    });
-    await transporter.sendMail({
-      from,
+    await sendSmtpMail({
       to: user.email,
       subject: "Votre quota Digital Docs Solutions est atteint",
       text: "Votre quota de stockage est atteint. Aucun nouvel upload ne sera accepté pendant la période de blocage prévue.",

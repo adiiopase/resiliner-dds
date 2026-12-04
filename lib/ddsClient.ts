@@ -183,7 +183,13 @@ export const ddsClient = {
         });
         const data = await res.json();
         if (!res.ok) {
-          return { data: null, error: { message: data.error || "Identifiants incorrects" } };
+          return {
+            data: null,
+            error: {
+              message: data.error || "Identifiants incorrects",
+              ...(typeof data.code === "string" ? { code: data.code } : {}),
+            },
+          };
         }
 
         const token = data.session?.access_token;
@@ -205,30 +211,69 @@ export const ddsClient = {
 
     async signUp({ email, password }: { email: string; password: string }) {
       try {
-        const res = await fetch(`${DDS_API_URL}/auth/signup`, {
+        const res = await fetch("/api/auth/signup", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ email, password }),
         });
         const data = await res.json();
         if (!res.ok) {
-          return { data: null, error: { message: data.error || "Erreur inscription" } };
+          return {
+            data: null,
+            error: {
+              message: data.error || "Erreur inscription",
+              ...(typeof data.code === "string" ? { code: data.code } : {}),
+            },
+          };
         }
 
-        const token = data.session?.access_token;
-        const user = data.user;
-        if (typeof window !== "undefined") {
-          if (token) {
-            localStorage.setItem("dds_token", token);
-            setCookie("dds_session_token", token);
-          }
-          if (user) {
-            localStorage.setItem("dds_user", JSON.stringify(user));
-          }
+        return { data: { message: data.message }, error: null };
+      } catch (err: unknown) {
+        return {
+          data: null,
+          error: { message: err instanceof Error ? err.message : "Erreur inscription" },
+        };
+      }
+    },
+
+    async resendVerification({ email }: { email: string }) {
+      try {
+        const response = await fetch("/api/auth/resend-verification", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ email }),
+        });
+        const data = await response.json();
+        if (!response.ok) {
+          return { data: null, error: { message: data.error || "Renvoi impossible." } };
         }
-        return { data: { user, session: data.session }, error: null };
-      } catch (err: any) {
-        return { data: null, error: { message: err.message || "Erreur inscription" } };
+        return { data: { message: data.message }, error: null };
+      } catch (err: unknown) {
+        return {
+          data: null,
+          error: { message: err instanceof Error ? err.message : "Renvoi impossible." },
+        };
+      }
+    },
+
+    async verifyEmail({ token }: { token: string }) {
+      try {
+        const response = await fetch(`${DDS_API_URL}/auth/verify-email`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ token }),
+          cache: "no-store",
+        });
+        const data = await response.json();
+        if (!response.ok) {
+          return { data: null, error: { message: data.error || "Confirmation impossible." } };
+        }
+        return { data: { verified: data.verified === true }, error: null };
+      } catch (err: unknown) {
+        return {
+          data: null,
+          error: { message: err instanceof Error ? err.message : "Confirmation impossible." },
+        };
       }
     },
 

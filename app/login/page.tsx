@@ -17,11 +17,16 @@ function LoginForm() {
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
   const [requiresAdminPin, setRequiresAdminPin] = useState(false);
+  const [canResendVerification, setCanResendVerification] = useState(false);
+  const [resendingVerification, setResendingVerification] = useState(false);
+  const [resendMessage, setResendMessage] = useState("");
   const pinPromptVisible = requiresAdminPin || searchParams.get("requiresAdminPin") === "1";
 
   async function handleLogin(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     setError("");
+    setCanResendVerification(false);
+    setResendMessage("");
     setLoading(true);
 
     const cleanEmail = email.trim();
@@ -38,7 +43,10 @@ function LoginForm() {
       });
 
       if (error) {
-        if (error.message.toLowerCase().includes("invalid login credentials")) {
+        if (error.code === "EMAIL_NOT_VERIFIED") {
+          setCanResendVerification(true);
+          setError(error.message);
+        } else if (error.message.toLowerCase().includes("invalid login credentials")) {
           setError("Identifiants incorrects. Vérifiez votre adresse e-mail et votre mot de passe.");
         } else if (error.message.toLowerCase().includes("email not confirmed")) {
           setError("Votre adresse e-mail n'a pas encore été confirmée. Veuillez cliquer sur le lien reçu par e-mail ou contacter l'administrateur.");
@@ -61,6 +69,18 @@ function LoginForm() {
     } finally {
       setLoading(false);
     }
+  }
+
+  async function handleResendVerification() {
+    setResendingVerification(true);
+    setResendMessage("");
+    const { data, error } = await ddsClient.auth.resendVerification({ email: email.trim() });
+    if (error) {
+      setResendMessage(error.message);
+    } else {
+      setResendMessage(data?.message || "Consultez votre boîte e-mail.");
+    }
+    setResendingVerification(false);
   }
 
   async function handleAdminPinValidation(e: FormEvent<HTMLFormElement>) {
@@ -109,6 +129,20 @@ function LoginForm() {
           <div className="bg-red-50 border border-red-200 text-red-700 p-3 rounded-xl mb-5 text-sm flex items-start gap-2">
             <span className="font-bold text-base leading-none">⚠️</span>
             <span>{error}</span>
+          </div>
+        )}
+
+        {canResendVerification && !pinPromptVisible && (
+          <div className="mb-5 rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
+            <button
+              type="button"
+              onClick={handleResendVerification}
+              disabled={resendingVerification}
+              className="font-semibold underline disabled:opacity-50"
+            >
+              {resendingVerification ? "Envoi en cours…" : "Renvoyer le lien de confirmation"}
+            </button>
+            {resendMessage && <p className="mt-2 mb-0">{resendMessage}</p>}
           </div>
         )}
 

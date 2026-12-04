@@ -71,6 +71,98 @@ function generateUuid() {
     );
 }
 
+function requireApiServiceKey() {
+    $serviceKey = getenv('DDS_API_SERVICE_KEY');
+    if (!$serviceKey) {
+        jsonResponse(["error" => "Service interne non configuré"], 503);
+    }
+
+    $headers = getallheaders();
+    $authorization = $headers['Authorization'] ?? $headers['authorization'] ?? ($_SERVER['HTTP_AUTHORIZATION'] ?? '');
+    $providedKey = is_string($authorization) && str_starts_with($authorization, 'Bearer ')
+        ? substr($authorization, 7)
+        : '';
+    if ($providedKey === '' || !hash_equals($serviceKey, $providedKey)) {
+        jsonResponse(["error" => "Non autorisé"], 401);
+    }
+}
+
+function getAuthClientIp($trustInternalForwardedIp = false) {
+    if ($trustInternalForwardedIp) {
+        $forwardedIp = $_SERVER['HTTP_X_DDS_CLIENT_IP'] ?? '';
+        if (is_string($forwardedIp) && filter_var($forwardedIp, FILTER_VALIDATE_IP)) {
+            return $forwardedIp;
+        }
+    }
+
+    $remoteIp = $_SERVER['REMOTE_ADDR'] ?? '';
+    return is_string($remoteIp) && filter_var($remoteIp, FILTER_VALIDATE_IP)
+        ? $remoteIp
+        : 'unknown';
+}
+
+function consumeAuthRateLimit($pdo, $scope, $identifier, $maxAttempts, $windowSeconds) {
+    $keyHash = hash_hmac('sha256', $scope . ':' . $identifier, JWT_SECRET);
+    $now = new DateTimeImmutable('now', new DateTimeZone('UTC'));
+    $nowValue = $now->format('Y-m-d H:i:s');
+
+    try {
+        $pdo->beginTransaction();
+        $insert = $pdo->prepare(
+            "INSERT IGNORE INTO auth_rate_limits (scope, key_hash, attempts, window_started_at) VALUES (?, ?, 0, ?)"
+        );
+        $insert->execute([$scope, $keyHash, $nowValue]);
+
+        $select = $pdo->prepare(
+            "SELECT attempts, window_started_at FROM auth_rate_limits WHERE scope = ? AND key_hash = ? FOR UPDATE"
+        );
+        $select->execute([$scope, $keyHash]);
+        $record = $select->fetch();
+        if (!$record) {
+            throw new RuntimeException('Rate limit record could not be loaded.');
+        }
+
+        $windowStartedAt = strtotime($record['window_started_at'] . ' UTC');
+        if ($windowStartedAt === false || $windowStartedAt <= $now->getTimestamp() - $windowSeconds) {
+            $attempts = 1;
+            $windowStartedAtValue = $nowValue;
+        } else {
+            $attempts = (int) $record['attempts'] + 1;
+            $windowStartedAtValue = $record['window_started_at'];
+        }
+
+        $update = $pdo->prepare(
+            "UPDATE auth_rate_limits SET attempts = ?, window_started_at = ? WHERE scope = ? AND key_hash = ?"
+        );
+        $update->execute([$attempts, $windowStartedAtValue, $scope, $keyHash]);
+        $pdo->commit();
+    } catch (Throwable $e) {
+        if ($pdo->inTransaction()) {
+            $pdo->rollBack();
+        }
+        throw $e;
+    }
+
+    if (random_int(1, 100) === 1) {
+        $cleanup = $pdo->prepare(
+            "DELETE FROM auth_rate_limits WHERE window_started_at < ?"
+        );
+        $cleanup->execute([$now->modify('-2 days')->format('Y-m-d H:i:s')]);
+    }
+
+    return $attempts <= $maxAttempts;
+}
+
+function enforceAuthRateLimit($pdo, $scope, $identifier, $maxAttempts, $windowSeconds) {
+    if (!consumeAuthRateLimit($pdo, $scope, $identifier, $maxAttempts, $windowSeconds)) {
+        header('Retry-After: ' . $windowSeconds);
+        jsonResponse([
+            "error" => "Trop de tentatives. Réessayez plus tard.",
+            "code" => "RATE_LIMITED"
+        ], 429);
+    }
+}
+
 function createToken($user) {
     if (JWT_SECRET === '') {
         jsonResponse(["error" => "Configuration d'authentification manquante"], 503);
@@ -113,9 +205,12 @@ function getAuthUser() {
     }
 
     $pdo = getDbConnection();
-    $stmt = $pdo->prepare("SELECT id, email, role FROM users WHERE id = ?");
+    $stmt = $pdo->prepare("SELECT id, email, role, email_verified_at FROM users WHERE id = ?");
     $stmt->execute([$data['sub']]);
     $user = $stmt->fetch();
+    if ($user && strcasecmp((string) $user['email'], ADMIN_EMAIL) !== 0 && empty($user['email_verified_at'])) {
+        return null;
+    }
     return $user ?: null;
 }
 
@@ -168,11 +263,16 @@ if ($path === '/health' && $method === 'GET') {
     }
 }
 
-// 2. AUTH: SIGNUP
-if ($path === '/auth/signup' && $method === 'POST') {
+// 2. AUTH: INTERNAL SIGNUP
+if ($path === '/internal/auth/signup' && $method === 'POST') {
+    requireApiServiceKey();
     if (JWT_SECRET === '') {
         jsonResponse(["error" => "Configuration d'authentification manquante"], 503);
     }
+
+    $pdo = getDbConnection();
+    enforceAuthRateLimit($pdo, 'signup_ip', getAuthClientIp(true), 10, 3600);
+
     $input = getJsonInput();
     $emailInput = $input['email'] ?? '';
     $password = $input['password'] ?? '';
@@ -191,38 +291,158 @@ if ($path === '/auth/signup' && $method === 'POST') {
         jsonResponse(["error" => "Le compte administrateur ne peut pas être créé par inscription publique"], 403);
     }
 
-    $pdo = getDbConnection();
+    enforceAuthRateLimit($pdo, 'signup_email', $email, 3, 3600);
+
     $stmt = $pdo->prepare("SELECT id FROM users WHERE email = ?");
     $stmt->execute([$email]);
     if ($stmt->fetch()) {
-        jsonResponse(["error" => "Cet utilisateur existe déjà"], 409);
+        jsonResponse(["created" => false]);
     }
 
     $userId = generateUuid();
     $role = 'user';
     $hash = password_hash($password, PASSWORD_BCRYPT);
+    $verificationToken = bin2hex(random_bytes(32));
 
-    $stmt = $pdo->prepare("INSERT INTO users (id, email, password_hash, role) VALUES (?, ?, ?, ?)");
-    $stmt->execute([$userId, $email, $hash, $role]);
+    try {
+        $pdo->beginTransaction();
+        $stmt = $pdo->prepare("INSERT INTO users (id, email, password_hash, role) VALUES (?, ?, ?, ?)");
+        $stmt->execute([$userId, $email, $hash, $role]);
 
-    // Create user quota
-    $quotaLimit = 2097152;
-    $stmtQ = $pdo->prepare("INSERT INTO user_quotas (user_id, quota_limit_bytes, used_bytes) VALUES (?, ?, 0)");
-    $stmtQ->execute([$userId, $quotaLimit]);
+        $stmtQ = $pdo->prepare("INSERT INTO user_quotas (user_id, quota_limit_bytes, used_bytes) VALUES (?, ?, 0)");
+        $stmtQ->execute([$userId, 2097152]);
 
-    $user = ['id' => $userId, 'email' => $email, 'role' => $role];
-    $token = createToken($user);
+        $stmtToken = $pdo->prepare(
+            "INSERT INTO email_verification_tokens (user_id, token_hash, expires_at) VALUES (?, ?, ?)"
+        );
+        $stmtToken->execute([
+            $userId,
+            hash('sha256', $verificationToken),
+            gmdate('Y-m-d H:i:s', time() + 86400)
+        ]);
+        $pdo->commit();
+    } catch (PDOException $e) {
+        if ($pdo->inTransaction()) {
+            $pdo->rollBack();
+        }
+        if ($e->getCode() === '23000') {
+            jsonResponse(["created" => false]);
+        }
+        throw $e;
+    }
 
     jsonResponse([
-        "user" => $user,
-        "access_token" => $token,
-        "token_type" => "bearer",
-        "expires_in" => 2592000,
-        "session" => ["access_token" => $token, "token_type" => "bearer", "expires_in" => 2592000]
+        "created" => true,
+        "email" => $email,
+        "verification_token" => $verificationToken
     ]);
 }
 
-// 3. AUTH: LOGIN
+// 3. AUTH: RESEND VERIFICATION (internal)
+if ($path === '/internal/auth/resend-verification' && $method === 'POST') {
+    requireApiServiceKey();
+    if (JWT_SECRET === '') {
+        jsonResponse(["error" => "Configuration d'authentification manquante"], 503);
+    }
+
+    $pdo = getDbConnection();
+    enforceAuthRateLimit($pdo, 'resend_ip', getAuthClientIp(true), 20, 3600);
+    $input = getJsonInput();
+    $emailInput = $input['email'] ?? '';
+    if (!is_string($emailInput)) {
+        jsonResponse(["error" => "Adresse email invalide"], 400);
+    }
+    $email = strtolower(trim($emailInput));
+    if (!filter_var($email, FILTER_VALIDATE_EMAIL)) {
+        jsonResponse(["error" => "Adresse email invalide"], 400);
+    }
+
+    enforceAuthRateLimit($pdo, 'resend_email_minute', $email, 1, 60);
+    enforceAuthRateLimit($pdo, 'resend_email_day', $email, 5, 86400);
+
+    $pdo->beginTransaction();
+    $stmt = $pdo->prepare("SELECT id, email, role, email_verified_at FROM users WHERE email = ? FOR UPDATE");
+    $stmt->execute([$email]);
+    $user = $stmt->fetch();
+    if (
+        !$user ||
+        strcasecmp((string) $user['email'], ADMIN_EMAIL) === 0 ||
+        !empty($user['email_verified_at'])
+    ) {
+        $pdo->commit();
+        jsonResponse(["should_send" => false]);
+    }
+
+    $verificationToken = bin2hex(random_bytes(32));
+    $delete = $pdo->prepare("DELETE FROM email_verification_tokens WHERE user_id = ?");
+    $delete->execute([$user['id']]);
+    $insert = $pdo->prepare(
+        "INSERT INTO email_verification_tokens (user_id, token_hash, expires_at) VALUES (?, ?, ?)"
+    );
+    $insert->execute([
+        $user['id'],
+        hash('sha256', $verificationToken),
+        gmdate('Y-m-d H:i:s', time() + 86400)
+    ]);
+    $pdo->commit();
+
+    jsonResponse([
+        "should_send" => true,
+        "email" => $email,
+        "verification_token" => $verificationToken
+    ]);
+}
+
+// 4. AUTH: VERIFY EMAIL
+if ($path === '/auth/verify-email' && $method === 'POST') {
+    if (JWT_SECRET === '') {
+        jsonResponse(["error" => "Configuration d'authentification manquante"], 503);
+    }
+    $pdo = getDbConnection();
+    $clientIp = getAuthClientIp();
+    enforceAuthRateLimit($pdo, 'verify_ip', $clientIp, 30, 3600);
+
+    $input = getJsonInput();
+    $token = $input['token'] ?? '';
+    if (!is_string($token) || !preg_match('/^[a-f0-9]{64}$/', $token)) {
+        jsonResponse([
+            "error" => "Ce lien de confirmation est invalide ou a expiré.",
+            "code" => "VERIFICATION_INVALID"
+        ], 400);
+    }
+    enforceAuthRateLimit($pdo, 'verify_token', hash('sha256', $token), 5, 3600);
+
+    $pdo->beginTransaction();
+    $stmt = $pdo->prepare(
+        "SELECT user_id FROM email_verification_tokens WHERE token_hash = ? AND expires_at > UTC_TIMESTAMP() FOR UPDATE"
+    );
+    $stmt->execute([hash('sha256', $token)]);
+    $verification = $stmt->fetch();
+    if (!$verification) {
+        $pdo->rollBack();
+        jsonResponse([
+            "error" => "Ce lien de confirmation est invalide ou a expiré.",
+            "code" => "VERIFICATION_INVALID"
+        ], 400);
+    }
+
+    $update = $pdo->prepare(
+        "UPDATE users SET email_verified_at = UTC_TIMESTAMP() WHERE id = ? AND email <> ? AND email_verified_at IS NULL"
+    );
+    $update->execute([$verification['user_id'], ADMIN_EMAIL]);
+    $delete = $pdo->prepare("DELETE FROM email_verification_tokens WHERE user_id = ?");
+    $delete->execute([$verification['user_id']]);
+    $pdo->commit();
+
+    jsonResponse(["verified" => true]);
+}
+
+// Public signup is disabled; account creation must pass through the mail-sending server route.
+if ($path === '/auth/signup' && $method === 'POST') {
+    jsonResponse(["error" => "Utilisez le formulaire d'inscription du site."], 410);
+}
+
+// 5. AUTH: LOGIN
 if ($path === '/auth/login' && $method === 'POST') {
     if (JWT_SECRET === '') {
         jsonResponse(["error" => "Configuration d'authentification manquante"], 503);
@@ -231,20 +451,25 @@ if ($path === '/auth/login' && $method === 'POST') {
     $emailInput = $input['email'] ?? '';
     $password = $input['password'] ?? '';
 
+    $pdo = getDbConnection();
+    $clientIp = getAuthClientIp();
+    enforceAuthRateLimit($pdo, 'login_ip', $clientIp, 30, 900);
+
     if (!is_string($emailInput) || trim($emailInput) === '') {
         jsonResponse(["error" => "Email requis"], 400);
     }
     $email = strtolower(trim($emailInput));
     if (!is_string($password) || $password === '') {
+        enforceAuthRateLimit($pdo, 'login_pair', $email . ':' . $clientIp, 10, 900);
         jsonResponse(["error" => "Identifiants incorrects"], 401);
     }
 
-    $pdo = getDbConnection();
     $stmt = $pdo->prepare("SELECT * FROM users WHERE email = ?");
     $stmt->execute([$email]);
     $user = $stmt->fetch();
 
     if (!$user) {
+        enforceAuthRateLimit($pdo, 'login_pair', $email . ':' . $clientIp, 10, 900);
         jsonResponse(["error" => "Identifiants incorrects"], 401);
     }
 
@@ -253,7 +478,15 @@ if ($path === '/auth/login' && $method === 'POST') {
         $user['password_hash'] === '' ||
         !password_verify($password, $user['password_hash'])
     ) {
+        enforceAuthRateLimit($pdo, 'login_pair', $email . ':' . $clientIp, 10, 900);
         jsonResponse(["error" => "Identifiants incorrects"], 401);
+    }
+
+    if (strcasecmp((string) $user['email'], ADMIN_EMAIL) !== 0 && empty($user['email_verified_at'])) {
+        jsonResponse([
+            "error" => "Votre adresse e-mail doit être confirmée avant la connexion.",
+            "code" => "EMAIL_NOT_VERIFIED"
+        ], 403);
     }
 
     $userData = [
@@ -272,7 +505,7 @@ if ($path === '/auth/login' && $method === 'POST') {
     ]);
 }
 
-// 4. AUTH: VERIFY ADMIN PIN
+// 6. AUTH: VERIFY ADMIN PIN
 if ($path === '/auth/verify-pin' && $method === 'POST') {
     if (ADMIN_PIN === '') {
         jsonResponse(["valid" => false, "error" => "Le PIN administrateur n'est pas configuré côté serveur"], 503);
@@ -287,7 +520,7 @@ if ($path === '/auth/verify-pin' && $method === 'POST') {
     }
 }
 
-// 5. AUTH: CURRENT USER
+// 7. AUTH: CURRENT USER
 if ($path === '/auth/user' && $method === 'GET') {
     $user = getAuthUser();
     if (!$user) {
@@ -296,7 +529,7 @@ if ($path === '/auth/user' && $method === 'GET') {
     jsonResponse(["user" => $user]);
 }
 
-// 6. AUTH: LOGOUT
+// 8. AUTH: LOGOUT
 if ($path === '/auth/logout' && $method === 'POST') {
     jsonResponse(["success" => true]);
 }

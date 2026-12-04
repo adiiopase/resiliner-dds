@@ -1,8 +1,33 @@
 "use client";
 
 import { useState } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { ddsClient } from "@/lib/ddsClient";
+
+const COMMON_EMAIL_DOMAIN_TYPOS: Record<string, string> = {
+  "gmai.com": "gmail.com",
+  "gmial.com": "gmail.com",
+  "gmail.con": "gmail.com",
+  "yaho.com": "yahoo.com",
+  "yhaoo.com": "yahoo.com",
+  "yahoo.con": "yahoo.com",
+  "hotmial.com": "hotmail.com",
+  "hotmai.com": "hotmail.com",
+  "hotmail.con": "hotmail.com",
+  "outlok.com": "outlook.com",
+  "outlook.con": "outlook.com",
+  "iclod.com": "icloud.com",
+};
+
+function suggestEmailCorrection(value: string): string | null {
+  const cleanValue = value.trim();
+  const separator = cleanValue.lastIndexOf("@");
+  if (separator <= 0) return null;
+  const domain = cleanValue.slice(separator + 1).toLowerCase();
+  const correctedDomain = COMMON_EMAIL_DOMAIN_TYPOS[domain];
+  return correctedDomain ? `${cleanValue.slice(0, separator)}@${correctedDomain}` : null;
+}
 
 export default function SignupPage() {
   const router = useRouter();
@@ -12,6 +37,7 @@ export default function SignupPage() {
   const [error, setError] = useState("");
   const [success, setSuccess] = useState("");
   const [loading, setLoading] = useState(false);
+  const suggestedEmail = suggestEmailCorrection(email);
 
   async function handleSignup(e: React.FormEvent) {
     e.preventDefault();
@@ -43,15 +69,11 @@ export default function SignupPage() {
         return;
       }
 
-      if (data?.user && !data?.session) {
-        setSuccess("Compte créé avec succès ! Un e-mail de confirmation vous a été envoyé si la vérification est requise. Vous pouvez vous connecter dès maintenant.");
-      } else {
-        setSuccess("Compte créé avec succès ! Redirection vers la connexion...");
-      }
+      setSuccess(data?.message || "Consultez votre boîte e-mail pour les prochaines étapes.");
 
       setTimeout(() => {
         router.push("/login");
-      }, 2000);
+      }, 5000);
     } catch {
       setError("Une erreur inattendue est survenue.");
     } finally {
@@ -63,9 +85,9 @@ export default function SignupPage() {
     <div className="flex items-center justify-center min-h-screen bg-slate-100 p-4">
       <div className="bg-white p-8 rounded-2xl shadow-xl w-full max-w-md border border-slate-200">
         <div className="text-center mb-6">
-          <a href="/" className="inline-flex items-center gap-1 text-sm font-semibold text-blue-600 hover:text-blue-800 transition">
+          <Link href="/" className="inline-flex items-center gap-1 text-sm font-semibold text-blue-600 hover:text-blue-800 transition">
             ← Retour au site vitrine
-          </a>
+          </Link>
           <div className="mt-4 inline-flex items-center justify-center w-12 h-12 rounded-xl bg-blue-50 text-blue-600 text-2xl font-bold shadow-sm">
             ✨
           </div>
@@ -101,6 +123,15 @@ export default function SignupPage() {
               placeholder="ex: nom@entreprise.com"
               required
             />
+            {suggestedEmail && (
+              <button
+                type="button"
+                onClick={() => setEmail(suggestedEmail)}
+                className="mt-2 text-left text-sm text-blue-700 underline hover:text-blue-900"
+              >
+                Vouliez-vous dire {suggestedEmail} ?
+              </button>
+            )}
           </div>
 
           <div className="mb-5">
