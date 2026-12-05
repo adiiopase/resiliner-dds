@@ -17,7 +17,7 @@ export default function LogoutPage() {
   }, [router]);
 
   return (
-    <div className="flex items-center justify-center min-h-screen bg-gray-100">
+    <div className="flex items-center justify-center min-h-screen bg-[#cfe2fa]">
       <div className="text-center p-8 bg-white rounded-xl shadow-sm border">
         <p className="text-gray-700 text-lg font-medium">
           Déconnexion en cours...

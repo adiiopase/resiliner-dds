@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import Link from "next/link";
 
 export const metadata: Metadata = {
   title: "Nos Services — Digital Docs Solutions",
@@ -66,9 +67,9 @@ export default function ServicesPage() {
           vos documents et optimiser vos processus d&apos;entreprise.
         </p>
         <div className="mt-3">
-          <a href="/" className="btn btn-outline-secondary me-2">
+          <Link href="/" className="btn btn-outline-secondary me-2">
             ← Retour à l&apos;accueil
-          </a>
+          </Link>
           <a href="/login?next=/dashboard" className="btn btn-primary">
             Accéder à l&apos;espace client
           </a>

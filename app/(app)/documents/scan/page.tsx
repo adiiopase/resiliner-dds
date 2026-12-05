@@ -108,13 +108,17 @@ function SmartScanStudioContent() {
         (navigator.maxTouchPoints > 1 && window.innerWidth < 1024);
 
       if (isMobile) {
-        setDeviceType("mobile");
-        setSourceMode("mobile-cam");
-        setCameraFacing("environment");
+        queueMicrotask(() => {
+          setDeviceType("mobile");
+          setSourceMode("mobile-cam");
+          setCameraFacing("environment");
+        });
       } else {
-        setDeviceType("computer");
-        setSourceMode("computer-cam");
-        setCameraFacing("user");
+        queueMicrotask(() => {
+          setDeviceType("computer");
+          setSourceMode("computer-cam");
+          setCameraFacing("user");
+        });
       }
     }
 
@@ -122,7 +126,9 @@ function SmartScanStudioContent() {
     const sessionId = searchParams.get("session_id");
 
     if (paymentStatus === "success" && sessionId) {
-      setStripeNotice("Paiement Stripe validé ! Finalisation de votre facture enregistrée...");
+      queueMicrotask(() => {
+        setStripeNotice("Paiement Stripe validé ! Finalisation de votre facture enregistrée...");
+      });
       async function verifyStripe() {
         try {
           const res = await fetch("/api/scan/verify-stripe-session", {
@@ -153,7 +159,9 @@ function SmartScanStudioContent() {
       }
       void verifyStripe();
     } else if (paymentStatus === "cancelled") {
-      setStripeNotice("Paiement annulé. Aucune facture n'a été émise.");
+      queueMicrotask(() => {
+        setStripeNotice("Paiement annulé. Aucune facture n'a été émise.");
+      });
     }
   }, [searchParams]);
 
@@ -366,6 +374,48 @@ function SmartScanStudioContent() {
   };
 
   // 4. Stability Detection & Auto-Capture Loop
+  const triggerCapture = useCallback((initialFilter: FilterMode = "original") => {
+    if (!videoRef.current) return;
+    const video = videoRef.current;
+    const canvas = canvasRef.current || document.createElement("canvas");
+
+    const naturalWidth = video.videoWidth || 1920;
+    const naturalHeight = video.videoHeight || 1080;
+    canvas.width = naturalWidth;
+    canvas.height = naturalHeight;
+
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = "high";
+    ctx.drawImage(video, 0, 0, naturalWidth, naturalHeight);
+
+    const rawDataUrl = canvas.toDataURL("image/jpeg", 0.95);
+    const estBytes = Math.round((rawDataUrl.length * 3) / 4);
+
+    const pageIndex = scannedBatch.length + 1;
+    const newItem: ScannedDocumentItem = {
+      id: `scan-${Date.now()}-${pageIndex}`,
+      dataUrl: rawDataUrl,
+      name: `Document_Couleur_Page_${pageIndex}.jpg`,
+      category: "Facture",
+      sizeBytes: estBytes,
+      filter: initialFilter,
+      rotation: 0,
+      contrast: 100,
+      brightness: 100,
+    };
+
+    const newBatch = [...scannedBatch, newItem];
+    setScannedBatch(newBatch);
+    setSelectedItemIndex(newBatch.length - 1);
+
+    setShowIncrustationModal(true);
+    setZoomLevel(100);
+    stopCamera();
+  }, [scannedBatch, stopCamera]);
+
   useEffect(() => {
     if (!cameraActive || !autoCaptureEnabled || isAutoCapturing || currentStep !== "capture" || !isScanPermitted) {
       return;
@@ -416,50 +466,7 @@ function SmartScanStudioContent() {
     }, 180);
 
     return () => clearInterval(interval);
-  }, [cameraActive, autoCaptureEnabled, isAutoCapturing, currentStep, isScanPermitted]);
-
-  // 5. Crystal-Clear Image Capture with Natural Real Colors
-  const triggerCapture = (initialFilter: FilterMode = "original") => {
-    if (!videoRef.current) return;
-    const video = videoRef.current;
-    const canvas = canvasRef.current || document.createElement("canvas");
-
-    const naturalWidth = video.videoWidth || 1920;
-    const naturalHeight = video.videoHeight || 1080;
-    canvas.width = naturalWidth;
-    canvas.height = naturalHeight;
-
-    const ctx = canvas.getContext("2d");
-    if (!ctx) return;
-
-    ctx.imageSmoothingEnabled = true;
-    ctx.imageSmoothingQuality = "high";
-    ctx.drawImage(video, 0, 0, naturalWidth, naturalHeight);
-
-    const rawDataUrl = canvas.toDataURL("image/jpeg", 0.95);
-    const estBytes = Math.round((rawDataUrl.length * 3) / 4);
-
-    const pageIndex = scannedBatch.length + 1;
-    const newItem: ScannedDocumentItem = {
-      id: `scan-${Date.now()}-${pageIndex}`,
-      dataUrl: rawDataUrl,
-      name: `Document_Couleur_Page_${pageIndex}.jpg`,
-      category: "Facture",
-      sizeBytes: estBytes,
-      filter: initialFilter,
-      rotation: 0,
-      contrast: 100,
-      brightness: 100,
-    };
-
-    const newBatch = [...scannedBatch, newItem];
-    setScannedBatch(newBatch);
-    setSelectedItemIndex(newBatch.length - 1);
-
-    setShowIncrustationModal(true);
-    setZoomLevel(100);
-    stopCamera();
-  };
+  }, [cameraActive, autoCaptureEnabled, isAutoCapturing, currentStep, isScanPermitted, triggerCapture]);
 
   // 6. Multiple Files Import Handler (Supports 1 or multiple images at once)
   const handleFileSelect = (e: React.ChangeEvent<HTMLInputElement>) => {

@@ -177,13 +177,11 @@ export default function DashboardPage() {
               {isManager ? "👑 Gestionnaire / Admin" : "👤 Espace Client"}
             </span>
           </div>
-          <p className="mt-1 text-sm text-slate-500 mb-0">
-            {userEmail ? (
-              <>Connecté en tant que <strong className="text-slate-700">{userEmail}</strong></>
-            ) : (
-              "Bienvenue sur votre espace Digital Docs Solutions"
-            )}
-          </p>
+          {!userEmail && (
+            <p className="mt-1 text-sm text-slate-500 mb-0">
+              Bienvenue sur votre espace Digital Docs Solutions
+            </p>
+          )}
         </div>
 
         {/* Action Buttons: Scan Mobile, Studio OCR, Upload, New Order */}

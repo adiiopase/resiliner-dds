@@ -1,8 +1,8 @@
 @import "tailwindcss";
 
 :root {
-  --background: #ffffff;
-  --foreground: #171717;
+  --background: #cfe2fa;
+  --foreground: #17324f;
 }
 
 @theme inline {
@@ -12,19 +12,48 @@
   --font-mono: var(--font-geist-mono);
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
-  }
-}
-
 body {
   background: var(--background);
   color: var(--foreground);
   font-family: Arial, Helvetica, sans-serif;
   user-select: none;
   -webkit-user-select: none;
+}
+
+body.dds-site-theme {
+  background: linear-gradient(145deg, #d9e9ff 0%, #c5dcf8 100%) fixed;
+}
+
+body.dds-site-theme .bg-light {
+  background-color: #e8f2ff !important;
+}
+
+body.dds-site-theme .card,
+body.dds-site-theme article {
+  border-radius: 1rem;
+  transition: transform 180ms ease, box-shadow 180ms ease, border-color 180ms ease;
+}
+
+body.dds-site-theme .card:hover,
+body.dds-site-theme article:hover {
+  transform: translateY(-3px) scale(1.015);
+  box-shadow: 0 16px 32px rgb(23 50 79 / 14%) !important;
+}
+
+body.dds-site-theme .btn,
+body.dds-site-theme button:not(:disabled) {
+  transition: transform 160ms ease, box-shadow 160ms ease, filter 160ms ease;
+}
+
+body.dds-site-theme .btn:not(:disabled):hover,
+body.dds-site-theme button:not(:disabled):hover {
+  transform: translateY(-1px) scale(1.02);
+  box-shadow: 0 8px 18px rgb(23 50 79 / 16%);
+}
+
+body.dds-site-theme :is(a, button, input, select, textarea):focus-visible {
+  outline: 3px solid #2563eb;
+  outline-offset: 3px;
 }
 
 input, textarea, select, [contenteditable="true"] {
@@ -179,12 +208,23 @@ input, textarea, select, [contenteditable="true"] {
 }
 
 @media (prefers-reduced-motion: reduce) {
+  body.dds-site-theme .card,
+  body.dds-site-theme article,
+  body.dds-site-theme .btn,
+  body.dds-site-theme button:not(:disabled),
   .home-carousel-image,
   .home-carousel-arrow,
   .home-carousel-indicator,
   .home-carousel-pause {
     animation: none;
     transition: none;
+  }
+
+  body.dds-site-theme .card:hover,
+  body.dds-site-theme article:hover,
+  body.dds-site-theme .btn:not(:disabled):hover,
+  body.dds-site-theme button:not(:disabled):hover {
+    transform: none;
   }
 }
 

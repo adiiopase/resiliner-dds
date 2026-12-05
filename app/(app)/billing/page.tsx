@@ -156,6 +156,7 @@ function BillingContent() {
             <tbody className="divide-y divide-slate-100">
               {invoices.map((invoice) => {
                 const isPaid = invoice.status === "paid";
+                const invoiceDate = invoice.created_at ?? invoice.due_date;
                 const canPay =
                   !isManager &&
                   !isPaid &&
@@ -185,7 +186,9 @@ function BillingContent() {
                       {((invoice.total_ttc_cents || 0) / 100).toFixed(2)} €
                     </td>
                     <td className="p-4 text-slate-500">
-                      {new Date(invoice.created_at || invoice.due_date || Date.now()).toLocaleDateString("fr-FR")}
+                      {invoiceDate
+                        ? new Date(invoiceDate).toLocaleDateString("fr-FR")
+                        : "—"}
                     </td>
                     <td className="p-4">
                       <span

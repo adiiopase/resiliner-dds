@@ -18,7 +18,7 @@ export default function PricingPage() {
   }, []);
 
   return (
-    <div className="min-h-screen bg-slate-50 px-6 py-12">
+    <div className="min-h-screen bg-[#cfe2fa] px-6 py-12">
       <div className="mx-auto max-w-6xl">
         <div className="flex items-center justify-between">
           <Link href="/" className="text-sm font-semibold text-blue-700 hover:underline">

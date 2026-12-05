@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import Link from "next/link";
 
 export const metadata: Metadata = {
   title: "Politique de Confidentialité — Digital Docs Solutions",
@@ -14,9 +15,9 @@ export default function PrivacyPage() {
           Protection de vos données personnelles et conformité réglementaire.
         </p>
         <div className="mt-3">
-          <a href="/" className="btn btn-outline-secondary">
+          <Link href="/" className="btn btn-outline-secondary">
             ← Retour à l&apos;accueil
-          </a>
+          </Link>
         </div>
       </div>
 

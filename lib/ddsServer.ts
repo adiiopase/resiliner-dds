@@ -1,5 +1,10 @@
 import { NextRequest } from "next/server";
-import { DDS_API_URL } from "./ddsClient";
+import {
+  DDS_API_URL,
+  type DDSRow,
+  type QueryData,
+  type QueryResult,
+} from "./ddsClient";
 
 export type AuthUser = {
   id: string;
@@ -56,92 +61,111 @@ export async function getAuthenticatedUser(req: NextRequest): Promise<AuthContex
   return { user, token, client: createServerQueryClient(token) };
 }
 
-export function createServerQueryClient(token: string | null) {
-  return {
-    from(table: string) {
-      let action: "select" | "insert" | "update" | "delete" = "select";
-      let single = false;
-      let payload: unknown;
-      const filters: Filter[] = [];
-      let order: { column: string; direction: string } | null = null;
-      let limit: number | null = null;
+class ServerQueryBuilder<Row, Single extends boolean = false> {
+  private action: "select" | "insert" | "update" | "delete" = "select";
+  private singleMode = false;
+  private payload: unknown;
+  private readonly filters: Filter[] = [];
+  private orderClause: { column: string; direction: string } | null = null;
+  private limitValue: number | null = null;
 
-      const builder = {
-        select(_fields?: string) {
-          return builder;
-        },
-        eq(column: string, value: unknown) {
-          filters.push({ column, operator: "=", value });
-          return builder;
-        },
-        neq(column: string, value: unknown) {
-          filters.push({ column, operator: "!=", value });
-          return builder;
-        },
-        order(column: string, options?: { ascending?: boolean }) {
-          order = { column, direction: options?.ascending ? "ASC" : "DESC" };
-          return builder;
-        },
-        limit(value: number) {
-          limit = value;
-          return builder;
-        },
-        single() {
-          single = true;
-          return builder;
-        },
-        insert(data: unknown) {
-          action = "insert";
-          payload = data;
-          return builder;
-        },
-        update(data: unknown) {
-          action = "update";
-          payload = data;
-          return builder;
-        },
-        delete() {
-          action = "delete";
-          return builder;
-        },
-        async then(resolve: (value: any) => unknown, reject?: (reason: unknown) => unknown) {
-          try {
-            const headers: Record<string, string> = { "Content-Type": "application/json" };
-            if (token) headers.Authorization = `Bearer ${token}`;
-            const response = await fetch(`${DDS_API_URL}/query`, {
-              method: "POST",
-              headers,
-              cache: "no-store",
-              body: JSON.stringify({
-                table,
-                action,
-                filters,
-                order,
-                limit,
-                single,
-                data: payload,
-              }),
-            });
-            const result = await response.json();
-            if (!response.ok) {
-              return resolve({ data: null, error: { message: result.error || "Requête DDS refusée." } });
-            }
-            return resolve({
-              data: result.data ?? null,
-              error: null,
-              count: result.count ?? null,
-            });
-          } catch (error) {
-            if (reject) return reject(error);
-            return resolve({
-              data: null,
-              error: { message: error instanceof Error ? error.message : "API DDS indisponible." },
-            });
-          }
+  constructor(private readonly table: string, private readonly token: string | null) {}
+
+  select(_fields?: string) {
+    return this;
+  }
+
+  eq(column: string, value: unknown) {
+    this.filters.push({ column, operator: "=", value });
+    return this;
+  }
+
+  neq(column: string, value: unknown) {
+    this.filters.push({ column, operator: "!=", value });
+    return this;
+  }
+
+  order(column: string, options?: { ascending?: boolean }) {
+    this.orderClause = { column, direction: options?.ascending ? "ASC" : "DESC" };
+    return this;
+  }
+
+  limit(value: number) {
+    this.limitValue = value;
+    return this;
+  }
+
+  single(): ServerQueryBuilder<Row, true> {
+    this.singleMode = true;
+    return this as ServerQueryBuilder<Row, true>;
+  }
+
+  insert(data: unknown) {
+    this.action = "insert";
+    this.payload = data;
+    return this;
+  }
+
+  update(data: unknown) {
+    this.action = "update";
+    this.payload = data;
+    return this;
+  }
+
+  delete() {
+    this.action = "delete";
+    return this;
+  }
+
+  async execute(): Promise<QueryResult<QueryData<Row, Single>>> {
+    const headers: Record<string, string> = { "Content-Type": "application/json" };
+    if (this.token) headers.Authorization = `Bearer ${this.token}`;
+    const response = await fetch(`${DDS_API_URL}/query`, {
+      method: "POST",
+      headers,
+      cache: "no-store",
+      body: JSON.stringify({
+        table: this.table,
+        action: this.action,
+        filters: this.filters,
+        order: this.orderClause,
+        limit: this.limitValue,
+        single: this.singleMode,
+        data: this.payload,
+      }),
+    });
+    const result = await response.json() as { data?: unknown; error?: string; count?: number | null };
+    if (!response.ok) {
+      return { data: null, error: { message: result.error || "Requête DDS refusée." } };
+    }
+    return {
+      data: (result.data ?? null) as QueryData<Row, Single>,
+      error: null,
+      count: result.count ?? null,
+    };
+  }
+
+  then<TResult1 = QueryResult<QueryData<Row, Single>>, TResult2 = never>(
+    onfulfilled?: ((value: QueryResult<QueryData<Row, Single>>) => TResult1 | PromiseLike<TResult1>) | null,
+    onrejected?: ((reason: unknown) => TResult2 | PromiseLike<TResult2>) | null,
+  ): Promise<TResult1 | TResult2> {
+    if (onrejected) return this.execute().then(onfulfilled, onrejected);
+    return this.execute().then(onfulfilled, (reason: unknown) => {
+      const errorResult: QueryResult<QueryData<Row, Single>> = {
+        data: null,
+        error: {
+          message: reason instanceof Error ? reason.message : "API DDS indisponible.",
         },
       };
+      return onfulfilled ? onfulfilled(errorResult) : errorResult as TResult1;
+    });
+  }
+}
 
-      return builder;
+export function createServerQueryClient(token: string | null) {
+  return {
+    from<Table extends string>(table: Table) {
+      return new ServerQueryBuilder<DDSRow<Table>>(table, token);
     },
   };
 }

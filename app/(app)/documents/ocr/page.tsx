@@ -81,13 +81,6 @@ export default function StudioOcrPage() {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
-  // Update editable fields whenever a new OCR result is received
-  useEffect(() => {
-    if (ocrResult?.extractedFields) {
-      setEditedFields(JSON.parse(JSON.stringify(ocrResult.extractedFields)));
-    }
-  }, [ocrResult]);
-
   // Clean camera stream on unmount
   useEffect(() => {
     return () => {
@@ -324,6 +317,7 @@ export default function StudioOcrPage() {
 
       setProgressPercent(100);
       setOcrResult(result);
+      setEditedFields(JSON.parse(JSON.stringify(result.extractedFields)));
       setProcessingStep("Traitement souverain terminé avec succès !");
     } catch (err: unknown) {
       console.error("Erreur OCR :", err);

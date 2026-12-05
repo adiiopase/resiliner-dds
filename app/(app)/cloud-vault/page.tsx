@@ -31,7 +31,7 @@ export default function CloudVaultPage() {
   };
 
   useEffect(() => {
-    loadVaultStatus();
+    void Promise.resolve().then(() => loadVaultStatus());
   }, []);
 
   // Change Sovereign Region

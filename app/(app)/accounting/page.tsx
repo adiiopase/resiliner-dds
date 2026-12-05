@@ -69,7 +69,7 @@ export default function AccountingPage() {
   }
 
   useEffect(() => {
-    void loadData();
+    void Promise.resolve().then(() => loadData());
   }, []);
 
   // async function saveInvoice(e: FormEvent<HTMLFormElement>) {
@@ -142,7 +142,7 @@ export default function AccountingPage() {
           return;
         }
 
-        amount_ht_cents = product.price_per_page_cents * quantity;
+        amount_ht_cents = Number(product.price_per_page_cents) * quantity;
         total_ttc_cents = Math.round(amount_ht_cents * (1 + vatRateNum / 100));
       } else {
         // Cas des autres produits (non OCR)

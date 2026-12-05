@@ -44,8 +44,10 @@ function QuoteFormContent() {
           p.name.toLowerCase().includes(productParam.toLowerCase())
       );
       if (matched) {
-        setService(matched.name);
-        setQuantity(String(matched.min_quantity));
+        void Promise.resolve().then(() => {
+          setService(matched.name);
+          setQuantity(String(matched.min_quantity));
+        });
       }
     }
   }, [searchParams, productsCatalog]);

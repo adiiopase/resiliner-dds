@@ -1,6 +1,6 @@
 "use client";
 
-import { Suspense, useState, type FormEvent } from "react";
+import { Suspense, useEffect, useState, type FormEvent } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { ddsClient } from "@/lib/ddsClient";
@@ -15,6 +15,7 @@ function LoginForm() {
   const [adminPin, setAdminPin] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState("");
+  const [showSignupCta, setShowSignupCta] = useState(false);
   const [loading, setLoading] = useState(false);
   const [requiresAdminPin, setRequiresAdminPin] = useState(false);
   const [canResendVerification, setCanResendVerification] = useState(false);
@@ -22,9 +23,21 @@ function LoginForm() {
   const [resendMessage, setResendMessage] = useState("");
   const pinPromptVisible = requiresAdminPin || searchParams.get("requiresAdminPin") === "1";
 
+  useEffect(() => {
+    if (!error) return;
+
+    const timeoutId = window.setTimeout(() => {
+      setError("");
+      setShowSignupCta(false);
+    }, 6000);
+
+    return () => window.clearTimeout(timeoutId);
+  }, [error]);
+
   async function handleLogin(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     setError("");
+    setShowSignupCta(false);
     setCanResendVerification(false);
     setResendMessage("");
     setLoading(true);
@@ -47,7 +60,8 @@ function LoginForm() {
           setCanResendVerification(true);
           setError(error.message);
         } else if (error.message.toLowerCase().includes("invalid login credentials")) {
-          setError("Identifiants incorrects. Vérifiez votre adresse e-mail et votre mot de passe.");
+          setError("Connexion impossible. Vérifiez vos identifiants.");
+          setShowSignupCta(true);
         } else if (error.message.toLowerCase().includes("email not confirmed")) {
           setError("Votre adresse e-mail n'a pas encore été confirmée. Veuillez cliquer sur le lien reçu par e-mail ou contacter l'administrateur.");
         } else {
@@ -86,6 +100,7 @@ function LoginForm() {
   async function handleAdminPinValidation(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     setError("");
+    setShowSignupCta(false);
     setLoading(true);
 
     try {
@@ -110,7 +125,7 @@ function LoginForm() {
   }
 
   return (
-    <div className="flex items-center justify-center min-h-screen bg-slate-100 p-4">
+    <div className="flex items-center justify-center min-h-screen bg-[#cfe2fa] p-4">
       <div className="bg-white p-8 rounded-2xl shadow-xl w-full max-w-md border border-slate-200">
         <div className="text-center mb-6">
           <Link href="/" className="inline-flex items-center gap-1 text-sm font-semibold text-blue-600 hover:text-blue-800 transition">
@@ -126,9 +141,34 @@ function LoginForm() {
         </div>
 
         {error && (
-          <div className="bg-red-50 border border-red-200 text-red-700 p-3 rounded-xl mb-5 text-sm flex items-start gap-2">
+          <div
+            role="alert"
+            aria-live="assertive"
+            className="bg-red-50 border border-red-200 text-red-700 p-3 rounded-xl mb-5 text-sm flex items-start gap-2"
+          >
             <span className="font-bold text-base leading-none">⚠️</span>
-            <span>{error}</span>
+            <div className="flex-1">
+              <span>{error}</span>
+              {showSignupCta && (
+                <Link
+                  href="/signup"
+                  className="ml-1 font-semibold underline text-red-800"
+                >
+                  Créer un compte
+                </Link>
+              )}
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                setError("");
+                setShowSignupCta(false);
+              }}
+              aria-label="Fermer le message"
+              className="font-bold leading-none text-red-700 hover:text-red-900"
+            >
+              ×
+            </button>
           </div>
         )}
 
@@ -236,17 +276,16 @@ function LoginForm() {
           </form>
         )}
 
-        <div className="mt-6 pt-5 border-t border-slate-200 text-center">
-          <p className="text-sm text-slate-600 mb-2">
-            Vous n&apos;avez pas encore de compte SaaS ?
-          </p>
-          <a
-            href="/signup"
-            className="inline-block w-full py-2.5 px-4 rounded-xl border-2 border-blue-600 text-blue-600 font-semibold hover:bg-blue-50 transition text-sm text-center"
-          >
-            ✨ Créer un nouveau compte
-          </a>
-        </div>
+        {(!error || !showSignupCta) && (
+          <div className="mt-6 pt-5 border-t border-slate-200 text-center">
+            <Link
+              href="/signup"
+              className="inline-block w-full py-2.5 px-4 rounded-xl border-2 border-blue-600 text-blue-600 font-semibold hover:bg-blue-50 transition text-sm text-center"
+            >
+              ✨ Créer un nouveau compte
+            </Link>
+          </div>
+        )}
       </div>
     </div>
   );
@@ -256,7 +295,7 @@ export default function LoginPage() {
   return (
     <Suspense
       fallback={
-        <div className="flex min-h-screen items-center justify-center bg-gray-100">
+        <div className="flex min-h-screen items-center justify-center bg-[#cfe2fa]">
           Chargement...
         </div>
       }

@@ -110,9 +110,11 @@ function BonDeCommandeContent() {
           p.name.toLowerCase().includes(productParam.toLowerCase())
       );
       if (matched) {
-        setSelectedProduct(matched.name);
-        setQuantity(matched.min_quantity);
-        setQuantityUnit(matched.default_unit);
+        void Promise.resolve().then(() => {
+          setSelectedProduct(matched.name);
+          setQuantity(matched.min_quantity);
+          setQuantityUnit(matched.default_unit);
+        });
       }
     }
   }, [searchParams, productsCatalog]);
@@ -140,7 +142,7 @@ function BonDeCommandeContent() {
 
   useEffect(() => {
     if (currentUser) {
-      void loadOrders();
+      void Promise.resolve().then(() => loadOrders());
     }
   }, [currentUser]);
 

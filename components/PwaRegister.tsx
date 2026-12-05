@@ -2,23 +2,27 @@
 
 import { useEffect, useState } from "react";
 
+type BeforeInstallPromptEvent = Event & {
+  prompt: () => Promise<void>;
+  userChoice: Promise<{ outcome: "accepted" | "dismissed"; platform: string }>;
+};
+
+type NavigatorWithStandalone = Navigator & { standalone?: boolean };
+
 export default function PwaRegister() {
-  const [deferredPrompt, setDeferredPrompt] = useState<any>(null);
+  const [deferredPrompt, setDeferredPrompt] = useState<BeforeInstallPromptEvent | null>(null);
   const [showInstallBanner, setShowInstallBanner] = useState(false);
-  const [isIos, setIsIos] = useState(false);
-  const [isStandalone, setIsStandalone] = useState(false);
+  const [isStandalone] = useState(() =>
+    typeof window !== "undefined" &&
+    (window.matchMedia("(display-mode: standalone)").matches ||
+      (window.navigator as NavigatorWithStandalone).standalone === true),
+  );
 
   useEffect(() => {
     // Check if running in standalone mode (already installed)
     const isRunningStandalone =
       window.matchMedia("(display-mode: standalone)").matches ||
-      (window.navigator as any).standalone === true;
-    setIsStandalone(isRunningStandalone);
-
-    // Detect iOS
-    const userAgent = window.navigator.userAgent.toLowerCase();
-    const isIosDevice = /iphone|ipad|ipod/.test(userAgent);
-    setIsIos(isIosDevice);
+      (window.navigator as NavigatorWithStandalone).standalone === true;
 
     // Register Service Worker
     if ("serviceWorker" in navigator && process.env.NODE_ENV !== "development") {
@@ -34,8 +38,9 @@ export default function PwaRegister() {
 
     // Capture Android/Chrome install prompt
     const handleBeforeInstallPrompt = (e: Event) => {
-      e.preventDefault();
-      setDeferredPrompt(e);
+      const installEvent = e as BeforeInstallPromptEvent;
+      installEvent.preventDefault();
+      setDeferredPrompt(installEvent);
       // Show banner if not already installed
       if (!isRunningStandalone) {
         setShowInstallBanner(true);
@@ -70,7 +75,7 @@ export default function PwaRegister() {
         </div>
         <div>
           <p className="text-sm font-semibold text-white leading-tight">
-            Installer l'application DDS
+            Installer l&apos;application DDS
           </p>
           <p className="text-xs text-slate-300">
             Accès rapide & autonome sur votre écran

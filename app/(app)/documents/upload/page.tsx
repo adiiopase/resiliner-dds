@@ -20,7 +20,7 @@ export default function UploadPage() {
   }
 
   useEffect(() => {
-    void loadQuota();
+    void Promise.resolve().then(() => loadQuota());
   }, []);
 
   const quotaLimit = quota?.quota_limit_bytes ?? 2 * 1024 * 1024; // fallback 2 Mo

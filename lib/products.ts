@@ -20,6 +20,26 @@ export type ProductItem = {
   is_active: boolean;
 };
 
+type ProductRow = {
+  id?: string;
+  product_code: string;
+  name: string;
+  category: string;
+  description?: string | null;
+  details?: unknown;
+  price?: string | null;
+  unit_price_ht: number | string;
+  price_per_page?: number | string | null;
+  price_per_mb?: number | string | null;
+  default_unit?: string | null;
+  is_volume_based: unknown;
+  min_quantity: number | string;
+  badge?: string | null;
+  billing_frequency?: ProductItem["billing_frequency"];
+  sort_order?: number;
+  is_active: unknown;
+};
+
 export const STORAGE_PRICING = {
   PRICE_PER_MB: 0.10, // 0.10 € TTC par Mo
   MONTHLY_PLAN_PRICE: 9.90, // 9.90 € / mois
@@ -296,11 +316,11 @@ export async function fetchDynamicProducts(): Promise<ProductItem[]> {
       .eq("is_active", true)
       .order("sort_order", { ascending: true });
 
-    if (error || !data || data.length === 0) {
+    if (error || !Array.isArray(data) || data.length === 0) {
       return FALLBACK_PRODUCTS;
     }
 
-    return data.map((item: any) => ({
+    return (data as ProductRow[]).map((item) => ({
       id: item.id || item.product_code.toLowerCase(),
       product_code: item.product_code,
       name: item.name,

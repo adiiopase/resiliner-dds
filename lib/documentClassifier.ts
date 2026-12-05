@@ -729,7 +729,7 @@ export function classifyDocument(text: string): ClassificationResult {
 
     // Check exclusion indicators first
     if (rule.exclusionIndicators) {
-      let isExcluded = false;
+      const isExcluded = false;
       for (const exc of rule.exclusionIndicators) {
         if (upper.includes(exc.toUpperCase())) {
           // Penalize if strong exclusion found

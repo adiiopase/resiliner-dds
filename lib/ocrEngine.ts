@@ -200,8 +200,8 @@ export function extractIdentityData(text: string, lines: string[]): ExtractedIde
   let nationality: string | null = null;
   let holderSurname: string | null = null;
   let holderGivenNames: string | null = null;
-  let birthDate: string | null = null;
-  let expiryDate: string | null = null;
+  const birthDate: string | null = null;
+  const expiryDate: string | null = null;
 
   const upper = text.toUpperCase();
   if (upper.includes("PASSEPORT") || upper.includes("PASSPORT")) documentType = "PASSEPORT";

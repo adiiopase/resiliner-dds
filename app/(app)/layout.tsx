@@ -36,7 +36,7 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
   }, []);
 
   return (
-    <div className="min-h-screen flex bg-slate-100 font-sans">
+    <div className="min-h-screen flex bg-[#cfe2fa] font-sans">
       {/* Global Realtime Presence Tracker */}
       <PresenceTracker />
 

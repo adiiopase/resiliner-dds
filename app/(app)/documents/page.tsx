@@ -66,10 +66,12 @@ export default function DocumentsPage() {
 
     void loadDocs();
 
-    if (typeof window !== "undefined") {
-      setMobileScanUrl(`${window.location.origin}/documents/scan`);
-    }
   }, []);
+
+  function openQrModal() {
+    setMobileScanUrl(`${window.location.origin}/documents/scan`);
+    setShowQrModal(true);
+  }
 
   async function getSignedUrl(id?: string, download?: string) {
     if (!id) return null;
@@ -237,7 +239,7 @@ export default function DocumentsPage() {
         <div className="flex flex-wrap items-center gap-2.5">
           {/* QR Code button for Mobile Companion */}
           <button
-            onClick={() => setShowQrModal(true)}
+            onClick={openQrModal}
             className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-xs font-semibold text-slate-700 shadow-sm hover:bg-slate-50 transition"
           >
             <span>📲</span> Ouvrir sur smartphone (QR)

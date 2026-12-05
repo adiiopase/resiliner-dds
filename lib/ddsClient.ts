@@ -5,17 +5,139 @@
 
 export const DDS_API_URL = process.env.NEXT_PUBLIC_API_URL || "https://dds.digitds.cloud/api";
 
+type QueryError = { message: string; code?: string };
+type AuthUser = {
+  id?: string;
+  email?: string;
+  role?: string;
+  [key: string]: unknown;
+};
+type AuthSession = {
+  access_token: string;
+  token_type?: string;
+  user: AuthUser;
+};
+type UploadOptions = {
+  category?: string;
+  contentType?: string;
+  upsert?: boolean;
+  cacheControl?: string;
+};
+
+export type DDSRowMap = {
+  documents: {
+    id: string;
+    name: string;
+    path?: string | null;
+    created_at: string;
+    size_bytes: number;
+    category: string;
+    expires_at?: string;
+    user_id?: string;
+  };
+  user_quotas: {
+    used_bytes: number;
+    quota_limit_bytes: number;
+  };
+  invoices: {
+    id: string;
+    user_id: string;
+    invoice_number: string;
+    order_number: string | null;
+    description: string;
+    product: string | null;
+    quantity: number | null;
+    quantity_unit: string | null;
+    amount_ht_cents: number | null;
+    amount_cents?: number;
+    vat_rate: number;
+    total_ttc_cents: number;
+    status: "draft" | "sent" | "paid" | "cancelled";
+    due_date: string | null;
+    created_at: string;
+    source?: string | null;
+    customer_confirmed?: boolean;
+    validated_by_admin?: boolean;
+    metadata?: unknown;
+  };
+  order_requests: {
+    id: string;
+    user_id: string;
+    company?: string;
+    product: string;
+    quantity: number;
+    quantity_unit: string;
+    message?: string | null;
+    order_number: string | null;
+    status: "new" | "reviewing" | "confirmed" | "cancelled";
+    author_confirmed: boolean;
+    author_confirmed_at?: string | null;
+    created_at: string;
+  };
+  products: {
+    id: string;
+    product_code: string;
+    name: string;
+    category: string;
+    description: string;
+    details: string[] | string;
+    price: string;
+    unit_price_ht: number | string;
+    price_per_page?: number | string | null;
+    price_per_page_cents?: number | string | null;
+    price_per_mb?: number | string | null;
+    default_unit: string;
+    is_volume_based: boolean;
+    min_quantity: number | string;
+    badge?: string | null;
+    billing_frequency?: "one-time" | "per-mb" | "monthly" | "yearly";
+    sort_order: number;
+    is_active: boolean;
+  };
+  user_licenses: {
+    id: string;
+    license_number?: string | null;
+    user_id: string;
+    status: string;
+    valid_until: string;
+    plan_name: string;
+    license_type?: string;
+    storage_quota_bytes: number;
+  };
+  quote_requests: Record<string, unknown>;
+};
+
+export type DDSRow<Table extends string> =
+  Table extends keyof DDSRowMap ? DDSRowMap[Table] : Record<string, unknown>;
+
+export type QueryData<Row, Single extends boolean> =
+  Single extends true ? Row | null : Row[] | null;
+
+function getErrorMessage(error: unknown, fallback: string): string {
+  if (error instanceof Error) return error.message || fallback;
+  if (
+    error &&
+    typeof error === "object" &&
+    "message" in error &&
+    typeof error.message === "string"
+  ) {
+    return error.message || fallback;
+  }
+  return fallback;
+}
+
 function getStoredToken(): string | null {
   if (typeof window === "undefined") return null;
   return localStorage.getItem("dds_token") || getCookie("dds_session_token");
 }
 
-function getStoredUser(): any | null {
+function getStoredUser(): AuthUser | null {
   if (typeof window === "undefined") return null;
   const raw = localStorage.getItem("dds_user");
   if (!raw) return null;
   try {
-    return JSON.parse(raw);
+    const user: unknown = JSON.parse(raw);
+    return user && typeof user === "object" ? user as AuthUser : null;
   } catch {
     return null;
   }
@@ -41,20 +163,20 @@ function clearSession() {
   }
 }
 
-export type QueryResult<T = any> = {
+export type QueryResult<T = unknown> = {
   data: T;
-  error: any;
+  error: QueryError | null;
   count?: number | null;
 };
 
-class QueryBuilder {
+class QueryBuilder<Row, Single extends boolean = false> {
   private table: string;
   private action: "select" | "insert" | "update" | "delete" = "select";
-  private filters: Array<{ column: string; operator: string; value: any }> = [];
+  private filters: Array<{ column: string; operator: string; value: unknown }> = [];
   private orderClause: { column: string; direction: string } | null = null;
   private limitVal: number | null = null;
   private isSingle = false;
-  private payload: any = null;
+  private payload: unknown = null;
   private countMode: string | null = null;
   private headOnly = false;
 
@@ -69,13 +191,13 @@ class QueryBuilder {
     return this;
   }
 
-  insert(data: any) {
+  insert(data: unknown) {
     this.action = "insert";
     this.payload = data;
     return this;
   }
 
-  update(data: any) {
+  update(data: unknown) {
     this.action = "update";
     this.payload = data;
     return this;
@@ -86,12 +208,12 @@ class QueryBuilder {
     return this;
   }
 
-  eq(column: string, value: any) {
+  eq(column: string, value: unknown) {
     this.filters.push({ column, operator: "=", value });
     return this;
   }
 
-  neq(column: string, value: any) {
+  neq(column: string, value: unknown) {
     this.filters.push({ column, operator: "!=", value });
     return this;
   }
@@ -109,12 +231,12 @@ class QueryBuilder {
     return this;
   }
 
-  single() {
+  single(): QueryBuilder<Row, true> {
     this.isSingle = true;
-    return this;
+    return this as QueryBuilder<Row, true>;
   }
 
-  async execute(): Promise<QueryResult> {
+  async execute(): Promise<QueryResult<QueryData<Row, Single>>> {
     try {
       const token = getStoredToken();
       const headers: Record<string, string> = {
@@ -128,10 +250,10 @@ class QueryBuilder {
       if (this.table === "homepage_banners" || this.table === "home-carousel") {
         if (this.action === "select") {
           const res = await fetch(`${DDS_API_URL}/homepage-banners`, { headers });
-          const json = await res.json();
+          const json = await res.json() as { images?: Row[]; data?: Row[] };
           const items = json.images || json.data || [];
           return {
-            data: this.isSingle ? (items[0] || null) : items,
+            data: (this.isSingle ? (items[0] || null) : items) as QueryData<Row, Single>,
             error: null,
             count: items.length,
           };
@@ -155,19 +277,22 @@ class QueryBuilder {
         }),
       });
 
-      const result = await res.json();
+      const result = await res.json() as { data?: unknown; error?: string; count?: number | null };
       if (!res.ok) {
         return { data: null, error: { message: result.error || "Query failed" }, count: 0 };
       }
       const data = result.data;
       const count = result.count ?? (Array.isArray(data) ? data.length : data ? 1 : 0);
-      return { data, error: null, count };
-    } catch (err: any) {
-      return { data: null, error: { message: err.message || "Network error" }, count: 0 };
+      return { data: data as QueryData<Row, Single>, error: null, count };
+    } catch (err: unknown) {
+      return { data: null, error: { message: getErrorMessage(err, "Network error") }, count: 0 };
     }
   }
 
-  then(onfulfilled?: (value: QueryResult) => any, onrejected?: (reason: any) => any) {
+  then<TResult1 = QueryResult<QueryData<Row, Single>>, TResult2 = never>(
+    onfulfilled?: ((value: QueryResult<QueryData<Row, Single>>) => TResult1 | PromiseLike<TResult1>) | null,
+    onrejected?: ((reason: unknown) => TResult2 | PromiseLike<TResult2>) | null,
+  ): Promise<TResult1 | TResult2> {
     return this.execute().then(onfulfilled, onrejected);
   }
 }
@@ -204,8 +329,8 @@ export const ddsClient = {
           }
         }
         return { data: { user, session: data.session }, error: null };
-      } catch (err: any) {
-        return { data: null, error: { message: err.message || "Erreur de connexion" } };
+      } catch (err: unknown) {
+        return { data: null, error: { message: getErrorMessage(err, "Erreur de connexion") } };
       }
     },
 
@@ -286,8 +411,8 @@ export const ddsClient = {
           headers: token ? { Authorization: `Bearer ${token}` } : {},
         });
         if (!response.ok) return { error: { message: "La déconnexion serveur a échoué." } };
-      } catch (err: any) {
-        return { error: { message: err.message || "API DDS indisponible." } };
+      } catch (err: unknown) {
+        return { error: { message: getErrorMessage(err, "API DDS indisponible.") } };
       }
       return { error: null };
     },
@@ -321,8 +446,8 @@ export const ddsClient = {
           },
           error: null,
         };
-      } catch (err: any) {
-        return { data: { user: null }, error: { message: err.message || "API DDS indisponible." } };
+      } catch (err: unknown) {
+        return { data: { user: null }, error: { message: getErrorMessage(err, "API DDS indisponible.") } };
       }
     },
 
@@ -350,7 +475,7 @@ export const ddsClient = {
       return { data: { session: null }, error: null };
     },
 
-    onAuthStateChange(callback: (event: string, session: any) => void) {
+    onAuthStateChange(callback: (event: string, session: AuthSession | null) => void) {
       if (typeof window !== "undefined") {
         const user = getStoredUser();
         const token = getStoredToken();
@@ -375,14 +500,17 @@ export const ddsClient = {
     },
   },
 
-  from(table: string) {
-    return new QueryBuilder(table);
+  from<Table extends string>(table: Table) {
+    return new QueryBuilder<DDSRow<Table>>(table);
   },
 
   storage: {
     from(bucket: string) {
       return {
-        async list(_path?: string, _options?: any): Promise<{ data: Array<{ name: string; metadata?: { size?: number } }> | null; error: any }> {
+        async list(
+          _path?: string,
+          _options?: unknown,
+        ): Promise<{ data: Array<{ name: string; metadata?: { size?: number } }> | null; error: QueryError | null }> {
           if (bucket !== "documents") {
             return { data: null, error: { message: "Conteneur DDS non pris en charge." } };
           }
@@ -404,16 +532,17 @@ export const ddsClient = {
               })),
               error: null,
             };
-          } catch (err: any) {
-            return { data: null, error: { message: err.message || "API DDS indisponible." } };
+          } catch (err: unknown) {
+            return { data: null, error: { message: getErrorMessage(err, "API DDS indisponible.") } };
           }
         },
 
-        async upload(filePath: string, file: File | Blob | Buffer, options?: any) {
+        async upload(filePath: string, file: File | Blob | Buffer, options?: UploadOptions) {
           try {
             const token = getStoredToken();
             const formData = new FormData();
-            formData.append("file", file as any);
+            const uploadFile = file instanceof Blob ? file : new Blob([new Uint8Array(file)]);
+            formData.append("file", uploadFile);
             formData.append("fileName", filePath.split("/").pop() || "document");
             if (options?.category) formData.append("category", options.category);
 
@@ -428,12 +557,16 @@ export const ddsClient = {
             const data = await res.json();
             if (!res.ok) return { data: null, error: { message: data.error || "Upload failed" } };
             return { data: data.document || data, error: null };
-          } catch (err: any) {
-            return { data: null, error: { message: err.message || "Upload error" } };
+          } catch (err: unknown) {
+            return { data: null, error: { message: getErrorMessage(err, "Upload error") } };
           }
         },
 
-        async createSignedUrl(filePath: string, _expiresIn = 3600, _options?: any) {
+        async createSignedUrl(
+          filePath: string,
+          _expiresIn = 3600,
+          _options?: unknown,
+        ) {
           if (filePath.startsWith("http://") || filePath.startsWith("https://")) {
             return { data: { signedUrl: filePath }, error: null };
           }
@@ -457,8 +590,8 @@ export const ddsClient = {
               }
             }
             return { data: paths, error: null };
-          } catch (err: any) {
-            return { data: null, error: { message: err.message } };
+          } catch (err: unknown) {
+            return { data: null, error: { message: getErrorMessage(err, "API DDS indisponible.") } };
           }
         },
       };

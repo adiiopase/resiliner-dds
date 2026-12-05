@@ -7,7 +7,7 @@ export async function GET(req: NextRequest) {
     const realIp = req.headers.get("x-real-ip");
     const cfIp = req.headers.get("cf-connecting-ip");
 
-    let clientIp = cfIp || realIp || (forwardedFor ? forwardedFor.split(",")[0].trim() : "127.0.0.1");
+    const clientIp = cfIp || realIp || (forwardedFor ? forwardedFor.split(",")[0].trim() : "127.0.0.1");
 
     const isLocalhost =
       clientIp === "127.0.0.1" ||
